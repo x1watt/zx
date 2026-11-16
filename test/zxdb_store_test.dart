@@ -266,6 +266,36 @@ void main() {
   setUpAll(() => tmp = Directory.systemTemp.createTempSync('zxdb_store_'));
   tearDownAll(() => tmp.deleteSync(recursive: true));
 
+  // A compaction replaces the file. The old one used to be kept for good,
+  // with every page it had decoded: a server compacting a small store every
+  // few minutes grew by hundreds of megabytes a day.
+  test('a replaced file is let go once no snapshot reads it', () {
+    final st = ZxDbStore.open(newPath(), create: true, options: small());
+    var t = st.begin();
+    final a = t.createTree('a');
+    for (var i = 0; i < 300; i++) {
+      a.put(k('k$i'), k('v' * 50));
+    }
+    t.commit();
+    for (var round = 0; round < 3; round++) {
+      t = st.begin();
+      for (var i = 0; i < 300; i++) {
+        t.tree('a')!.put(k('k$i'), k('w$round' * 40));
+      }
+      t.commit();
+    }
+    final held = st.snapshot();
+    st.vacuum();
+    expect(st.retiredFiles, 1, reason: 'a snapshot still reads the old file');
+    expect(s(held.tree('a')!.get(k('k1'))!), 'w2' * 40);
+    held.close();
+    expect(st.retiredFiles, 0);
+    st.vacuum();
+    expect(st.retiredFiles, 0, reason: 'nothing reads it: closed at once');
+    expect(s(st.snapshot().tree('a')!.get(k('k299'))!), 'w2' * 40);
+    st.close();
+  });
+
   contractTests('memory', () => ZxMemoryStore());
   contractTests(
       'engine', () => ZxDbStore.open(newPath(), create: true, options: small()));

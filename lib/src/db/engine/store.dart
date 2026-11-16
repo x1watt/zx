@@ -489,13 +489,41 @@ class ZxDbStore implements ZxStore {
     } else {
       // replaced (a compaction by another process): a new file; open
       // snapshots keep reading the old one
-      _oldFiles.add(_file);
+      _retire(_file);
       _openFile();
     }
   }
 
   void _checkOpen() {
     if (_closed) throw StateError('the store is closed');
+  }
+
+  /// [f] is no longer the store's file (a compaction replaced it). Its
+  /// decoded pages go now -- each file's caches are sized for a live store,
+  /// and a server that compacted every few minutes kept every old file's
+  /// caches for good -- and the file itself is closed once no snapshot
+  /// still reads it.
+  void _retire(DbFile f) {
+    f.dropCaches();
+    _oldFiles.add(f);
+    _pruneOld();
+  }
+
+  void _pruneOld() {
+    _oldFiles.removeWhere((f) {
+      if (f.snapshots > 0) return false;
+      f.close();
+      return true;
+    });
+  }
+
+  /// Old files still open because a snapshot reads them (tests).
+  int get retiredFiles => _oldFiles.length;
+
+  /// A snapshot on [f] closed.
+  void _snapshotClosed(DbFile f) {
+    if (f.snapshots > 0) f.snapshots--;
+    if (!identical(f, _file)) _pruneOld();
   }
 
   bool _footerAtEnd(int size) {
@@ -609,13 +637,13 @@ class ZxDbStore implements ZxStore {
             'no generation at or before $atTimeNs', ZxDbError.notFound);
       }
     } else {
-      return _DbSnapshot(_head.number, _head.time, _head.view);
+      return _DbSnapshot(this, _head.number, _head.time, _head.view);
     }
     if (g.number == _head.number) {
-      return _DbSnapshot(g.number, g.time, _head.view);
+      return _DbSnapshot(this, g.number, g.time, _head.view);
     }
     final idx = _indexOf(g);
-    return _DbSnapshot(g.number, g.time, DbView(_file, idx.database));
+    return _DbSnapshot(this, g.number, g.time, DbView(_file, idx.database));
   }
 
   @override
@@ -1277,7 +1305,7 @@ class ZxDbStore implements ZxStore {
         raf.closeSync();
       }
       final after = File(tmp).lengthSync();
-      _oldFiles.add(_file);
+      _retire(_file);
       File(tmp).renameSync(path);
       _openFile();
       return before - after;
@@ -1491,7 +1519,11 @@ class _DbSnapshot implements ZxSnapshot {
   bool _closed = false;
   final Map<String, _DbTree?> _trees = {};
 
-  _DbSnapshot(this.generation, this.timeNs, this.view);
+  final ZxDbStore _store;
+
+  _DbSnapshot(this._store, this.generation, this.timeNs, this.view) {
+    view.file.snapshots++;
+  }
 
   void _check() {
     if (_closed) throw StateError('the snapshot is closed');
@@ -1521,8 +1553,10 @@ class _DbSnapshot implements ZxSnapshot {
 
   @override
   void close() {
+    if (_closed) return;
     _closed = true;
     _trees.clear();
+    _store._snapshotClosed(view.file);
   }
 }
 

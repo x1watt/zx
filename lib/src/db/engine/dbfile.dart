@@ -241,7 +241,22 @@ class DbFile {
     return m;
   }
 
+  /// Snapshots open on this file. A file the store has replaced (a
+  /// compaction, or another process's) stays open only while one of them
+  /// still reads it.
+  int snapshots = 0;
+
+  /// Let go of everything decoded: the file is no longer the store's, and
+  /// only an open snapshot still reads it, at its own pace.
+  void dropCaches() {
+    blocks.clear();
+    pages.clear();
+    maps.clear();
+    runFilters.clear();
+  }
+
   void close() {
+    dropCaches();
     try {
       input.close();
     } on Object {
