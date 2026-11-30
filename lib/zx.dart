@@ -36,6 +36,7 @@ export 'src/api.dart'
 export 'src/pool.dart' show defaultThreads;
 
 // The generic API: every format through one handle.
+export 'src/zx_range_reader.dart' show ZxRangeReader;
 export 'src/zx_api.dart'
     show
         ZxArchive,

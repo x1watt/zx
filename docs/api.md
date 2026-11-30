@@ -125,6 +125,15 @@ can not work. `classifyReadmeUrl` says where a link or image points (an
 entry, a heading, another place, or blocked): an image is shown only from
 the archive. See docs/readme.md.
 
+### Range reads
+
+`ZxArchive.readRange` opens the archive for every call, right for one read.
+For a file served piece after piece, `ZxRangeReader.open(path)` opens it
+once in a worker isolate: `read(itemPath, offset, length)` (null when there
+is no such item), `paths()`, `reload()` after the archive grew (a new
+generation), `close()`. On a Raspberry Pi, 256 KiB pieces of an 8 MiB file:
+about 2.6 ms each kept open, about 37 ms reopened.
+
 ### Signed generations
 
 `ZxOptions(signKey: 'nsec1...')` signs the new generation (a new archive

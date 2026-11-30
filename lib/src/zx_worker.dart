@@ -2707,3 +2707,109 @@ Future<Object?> workerZx(ZxZxRequest r, ZxOps ops) async {
     if (!closed) o.close();
   }
 }
+
+// ---------------------------------------------------------------------------
+// A range reader kept open (ZxRangeReader, zx_range_reader.dart): one
+// isolate opens the archive once and answers many range reads. ZxArchive's
+// readRange opens it again for every call (about 70 ms on a Raspberry Pi),
+// which is right for one read and wrong for a file served a piece at a time.
+
+/// The isolate of a [ZxRangeReader]. [args]: the SendPort for replies, the
+/// archive path, its password (or null). Replies `[id, result]`, or
+/// `[id, null, error]`; the first reply `[0, SendPort]` (or
+/// `[0, null, error]` when the archive does not open).
+Future<void> zxRangeReaderMain(List<Object?> args) async {
+  final replies = args[0] as SendPort;
+  final path = args[1] as String;
+  final password = args[2] as String?;
+  final codecs = Codecs.load();
+  _Opened? o;
+  var byPath = <String, int>{};
+  int? streamIndex;
+  SeekableInStream? stream;
+
+  void openNow() {
+    o?.close();
+    o = null;
+    stream = null;
+    streamIndex = null;
+    final opened = _openSync(codecs, path, password);
+    o = opened;
+    final a = opened.archive;
+    byPath = {
+      for (var i = 0; i < a.numberOfItems; i++) _itemPath(opened.arc, i): i,
+    };
+  }
+
+  try {
+    openNow();
+  } catch (e) {
+    replies.send([0, null, '$e']);
+    return;
+  }
+  final commands = ReceivePort();
+  replies.send([0, commands.sendPort]);
+  await for (final msg in commands) {
+    final m = msg as List<Object?>;
+    final id = m[0] as int;
+    final op = m[1] as String;
+    try {
+      switch (op) {
+        case 'read':
+          final index = byPath[m[2] as String];
+          final offset = m[3] as int;
+          var want = m[4] as int;
+          if (index == null) {
+            replies.send([id, null]);
+            break;
+          }
+          // One stream kept for the item read last: a file served piece
+          // after piece reads it in order.
+          var s = streamIndex == index ? stream : null;
+          if (s == null) {
+            try {
+              s = o!.archive.getStream(index);
+            } on Object {
+              s = null;
+            }
+            stream = s;
+            streamIndex = s == null ? null : index;
+          }
+          if (s == null) {
+            replies.send([id, null]);
+            break;
+          }
+          if (offset >= s.length) {
+            replies.send([id, TransferableTypedData.fromList([Uint8List(0)])]);
+            break;
+          }
+          if (offset + want > s.length) want = s.length - offset;
+          final out = Uint8List(want);
+          s.position = offset;
+          var got = 0;
+          while (got < want) {
+            final n = s.read(out, got, want - got);
+            if (n <= 0) break;
+            got += n;
+          }
+          replies.send([
+            id,
+            TransferableTypedData.fromList(
+                [got == want ? out : Uint8List.sublistView(out, 0, got)])
+          ]);
+        case 'paths':
+          replies.send([id, byPath.keys.toList()]);
+        case 'reload':
+          openNow();
+          replies.send([id, true]);
+        case 'close':
+          o?.close();
+          o = null;
+          replies.send([id, true]);
+          commands.close();
+      }
+    } catch (e) {
+      replies.send([id, null, '$e']);
+    }
+  }
+}
