@@ -33,9 +33,9 @@ class _Cache {
   }
 }
 
-class _CachedStream implements SeekableInStream {
-  _CachedStream(this.cache, this.length);
-  final _Cache cache;
+class _ReadAtStream implements SeekableInStream {
+  _ReadAtStream(this.readAt, this.length);
+  final ZxReadAt readAt;
   @override
   final int length;
   @override
@@ -45,12 +45,29 @@ class _CachedStream implements SeekableInStream {
   int read(Uint8List buf, int off, int len) {
     if (position >= length) return 0;
     final n = position + len > length ? length - position : len;
-    final b = cache.get(position, n);
-    if (b == null) throw _Need(position, n);
-    buf.setRange(off, off + n, b);
+    buf.setRange(off, off + n, readAt(position, n));
     position += n;
     return n;
   }
+}
+
+/// The seals of a single-file .zx of [length] bytes read through [readAt]
+/// (see zxCheckSeals: [trustedRoot] reads only the generations after that
+/// seal, [full] also hashes their data). A keeper checks the tail it
+/// fetched this way, its own bytes and the new ones seen as one file.
+ZxRemoteSeals zxCheckSealsAt(ZxReadAt readAt, int length,
+    {Uint8List? trustedRoot, bool full = false}) {
+  final header = ZxArchiveReader.readHeader(_ReadAtStream(readAt, length));
+  if (header == null) {
+    throw const SevenZipException('not a .zx archive', SevenZipError.isNotArc);
+  }
+  final end = zxLastFooterEnd(readAt, length, header.size);
+  if (end < 0) {
+    throw const SevenZipException('no valid Footer', SevenZipError.headers);
+  }
+  final gens = zxCheckSeals(readAt, header.archiveId, end, -1,
+      trustedRoot: trustedRoot, full: full);
+  return ZxRemoteSeals(gens, header.archiveId, end);
 }
 
 /// The result of a remote check: the generations checked (oldest first,
@@ -92,17 +109,7 @@ Future<ZxRemoteSeals> zxCheckSealsRemote(
 
   for (var round = 0; round < maxRounds; round++) {
     try {
-      final header = ZxArchiveReader.readHeader(_CachedStream(cache, length));
-      if (header == null) {
-        throw const SevenZipException('not a .zx archive', SevenZipError.isNotArc);
-      }
-      final end = zxLastFooterEnd(readAt, length, header.size);
-      if (end < 0) {
-        throw const SevenZipException('no valid Footer', SevenZipError.headers);
-      }
-      final gens = zxCheckSeals(readAt, header.archiveId, end, -1,
-          trustedRoot: trustedRoot);
-      return ZxRemoteSeals(gens, header.archiveId, end);
+      return zxCheckSealsAt(readAt, length, trustedRoot: trustedRoot);
     } on _Need catch (n) {
       // Fetch around what is missing: the Footer, the Seal before it and a
       // small Index usually come in one read.

@@ -63,7 +63,7 @@ export 'src/zx_api.dart'
         readmeMaxBytes;
 // Signed generations of .zx archives (docs/zx-format.md, "Seals") and
 // the NOSTR keys that sign them.
-export 'src/format/zx/zx_seal_remote.dart' show zxCheckSealsRemote, ZxRemoteSeals;
+export 'src/format/zx/zx_seal_remote.dart' show zxCheckSealsRemote, zxCheckSealsAt, ZxRemoteSeals;
 export 'src/format/zx/zx_seal.dart'
     show
         ZxGenerationSeal,
@@ -72,6 +72,7 @@ export 'src/format/zx/zx_seal.dart'
         ZxPolicy,
         ZxWriteRule,
         zxCheckSealsOfFile,
+        ZxReadAt,
         zxSealSummary,
         zxAcceptSignature;
 export 'src/crypto/schnorr.dart'

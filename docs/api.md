@@ -152,7 +152,10 @@ admin with its acceptance) or signs the history. `generateSecretKey`,
 .zx that lives elsewhere through range reads alone (the Header, Footers,
 Seals and each Index, never the data); with the root of a seal checked
 before, only the generations after it are read. `ZxRemoteSeals.newestValid`
-is the next check's trusted seal. For a database,
+is the next check's trusted seal. `zxCheckSealsAt(readAt, length, trustedRoot:, full:)` is the same over a
+synchronous reader, and with `full` hashes the data of the generations it
+checks: a keeper checks a tail it fetched, its own bytes and the new ones
+read as one file. For a database,
 `ZxDbStoreOptions(signer: key, sealEveryMicros: ...)`. See
 docs/zx-format.md section 17.
 
