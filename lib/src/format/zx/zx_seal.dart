@@ -646,9 +646,15 @@ typedef ZxReadAt = Uint8List Function(int off, int len);
 /// [lastFooterEnd] is the end of the last valid Footer; [lastGeneration]
 /// its number. Returns the generations from the oldest checked (the
 /// activation, or the first plain one after the newest seal) to the last.
+///
+/// With [trustedRoot] (the root of a seal the reader already checked, from
+/// an earlier look at the same archive) the walk stops at that seal: it is
+/// taken as checked, and only the generations after it are read and
+/// checked against it. A follower that saw version N reads only what came
+/// after N.
 List<ZxGenerationSeal> zxCheckSeals(
     ZxReadAt readAt, Uint8List archiveId, int lastFooterEnd, int lastGeneration,
-    {bool full = false, int chunk = 1 << 20, int? maxPlain}) {
+    {bool full = false, int chunk = 1 << 20, int? maxPlain, Uint8List? trustedRoot}) {
   // walk back: the newest first, through the data_start of each Footer;
   // a run of plain generations is followed to the seal before it (at most
   // [maxPlain] of them, all of them in a full check)
@@ -674,6 +680,10 @@ List<ZxGenerationSeal> zxCheckSeals(
     final g = ZxGenerationSeal(seal?.generation ?? gen, end, seal,
         seal == null ? ZxSealState.plain : ZxSealState.sealed);
     back.add(g);
+    if (seal != null && trustedRoot != null && _eq(seal.root, trustedRoot)) {
+      g.trusted = true;
+      break;
+    }
     if (seal == null) {
       plain++;
       if (footer.dataStart <= 0 ||
@@ -736,6 +746,12 @@ List<ZxGenerationSeal> zxCheckSeals(
       continue;
     }
     final problems = <String>[];
+    if (g.trusted) {
+      // Checked before: its policy is the one the next seal answers to.
+      g.state = ZxSealState.sealed;
+      prev = g;
+      continue;
+    }
     if (s.isGenesis) {
       if (!s.isSigned) {
         problems.add('an activation must be signed');

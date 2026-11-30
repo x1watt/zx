@@ -148,7 +148,11 @@ plain, signer, role, policy); `zxSealSummary` makes one line of them.
 files: it activates sealing, changes the roles (maintainers, rule, a new
 admin with its acceptance) or signs the history. `generateSecretKey`,
 `publicKeyOf`, `npubEncode`, `nsecEncode`, `parsePublicKey`,
-`schnorrSign` and `schnorrVerify` are exported. For a database,
+`schnorrSign` and `schnorrVerify` are exported. `zxCheckSealsRemote(fetch, length, trustedRoot:)` checks the seals of a
+.zx that lives elsewhere through range reads alone (the Header, Footers,
+Seals and each Index, never the data); with the root of a seal checked
+before, only the generations after it are read. `ZxRemoteSeals.newestValid`
+is the next check's trusted seal. For a database,
 `ZxDbStoreOptions(signer: key, sealEveryMicros: ...)`. See
 docs/zx-format.md section 17.
 

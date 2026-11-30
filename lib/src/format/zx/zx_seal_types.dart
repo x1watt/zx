@@ -165,6 +165,10 @@ class ZxGenerationSeal {
   /// A pending generation that a later sealed one covers.
   bool covered = false;
 
+  /// A seal the reader had already checked (zxCheckSeals' trustedRoot):
+  /// where the walk stopped, taken as sealed.
+  bool trusted = false;
+
   /// The policy in force after this generation.
   ZxPolicy? get policy => seal?.policy;
 
