@@ -372,6 +372,38 @@ void main() {
     }
   });
 
+  test('the API: every edit is signed in its own generation', () async {
+    // An edit and its seal are one generation: no pending generation in
+    // between, one generation per edit.
+    final tmp = Directory.systemTemp.createTempSync('zx_seal_edit_');
+    try {
+      final a1 = File('${tmp.path}/a.txt')..writeAsStringSync('one\n');
+      final b1 = File('${tmp.path}/b.txt')..writeAsStringSync('two\n');
+      final p = '${tmp.path}/a.zx';
+      final k = nsecEncode(admin);
+      final m = nsecEncode(maint);
+      final a = await api.ZxArchive.create(p, [api.ZxSource(a1.path)],
+          options: api.ZxOptions(signKey: k));
+      expect(await a.sign(k, addMaintainers: [npubEncode(publicKeyOf(maint))]),
+          2);
+      await a.add([api.ZxSource(b1.path)],
+          options: api.ZxOptions(signKey: m));
+      await a.rename('b.txt', 'c.txt', signKey: m);
+      await a.createFolder('docs', signKey: m);
+      await a.delete(['a.txt'], signKey: k);
+      expect(a.numVersions, 6);
+      final s = await a.seals(full: true);
+      expect(states(s), List.filled(6, ZxSealState.sealed));
+      expect(a.items.map((i) => i.path), containsAll(['c.txt', 'docs']));
+      // Without a key the edit stays pending, as before.
+      await a.delete(['c.txt']);
+      expect(states(await a.seals(full: true)).last, ZxSealState.pending);
+      await a.close();
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  });
+
   test('the API: acceptanceFor, admin handover', () async {
     final tmp = Directory.systemTemp.createTempSync('zx_accept_api_');
     try {

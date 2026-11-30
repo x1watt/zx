@@ -683,33 +683,41 @@ class ZxArchive {
   }
 
   /// Deletes the items at [paths] (a folder with everything below it).
+  /// [signKey] seals the new generation in the same update, as
+  /// [ZxOptions.signKey] does for [add] (.zx).
   Future<ZxUpdateResult> delete(List<String> paths,
       {void Function(ZxProgress progress)? onProgress,
+      String? signKey,
       ZxCancelToken? cancel}) async {
     _need(capabilities.canDelete, 'deleting');
     return _update(ZxUpdateKind.delete, onProgress, cancel,
+        options: ZxOptions(signKey: signKey),
         paths: [for (final p in paths) _norm(p)]);
   }
 
   /// Renames the item [from] to [to] (full paths; a folder renames
-  /// everything below it). The data is not recompressed.
+  /// everything below it). The data is not recompressed. [signKey] seals
+  /// the new generation in the same update (.zx).
   Future<ZxUpdateResult> rename(String from, String to,
       {void Function(ZxProgress progress)? onProgress,
+      String? signKey,
       ZxCancelToken? cancel}) async {
     _need(capabilities.canRename, 'renaming');
     final f = _norm(from), t = _norm(to);
     if (f.isEmpty || t.isEmpty) throw ArgumentError('empty path');
     return _update(ZxUpdateKind.rename, onProgress, cancel,
-        paths: [f], newPath: t);
+        options: ZxOptions(signKey: signKey), paths: [f], newPath: t);
   }
 
-  /// Adds an empty folder entry at [path].
+  /// Adds an empty folder entry at [path]. [signKey] seals the new
+  /// generation in the same update (.zx).
   Future<ZxUpdateResult> createFolder(String path,
-      {ZxCancelToken? cancel}) async {
+      {String? signKey, ZxCancelToken? cancel}) async {
     _need(capabilities.canCreateFolder, 'folders');
     final p = _norm(path);
     if (p.isEmpty) throw ArgumentError('empty path');
-    return _update(ZxUpdateKind.createFolder, null, cancel, paths: [p]);
+    return _update(ZxUpdateKind.createFolder, null, cancel,
+        options: ZxOptions(signKey: signKey), paths: [p]);
   }
 
   /// Sets the archive comment (zip, rar5); null or '' removes it.

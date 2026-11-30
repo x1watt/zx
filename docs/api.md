@@ -128,7 +128,10 @@ the archive. See docs/readme.md.
 ### Signed generations
 
 `ZxOptions(signKey: 'nsec1...')` signs the new generation (a new archive
-is sealed with the key as its admin). `ZxArchive.seals({full})` checks the
+is sealed with the key as its admin); `delete`, `rename` and
+`createFolder` take the same key as `signKey:`, so every edit is one
+generation, signed, with no pending generation in between.
+`ZxArchive.seals({full})` checks the
 seals in a background isolate, without the password, and returns a
 `ZxGenerationSeal` per generation (state sealed, pending, broken or
 plain, signer, role, policy); `zxSealSummary` makes one line of them.
