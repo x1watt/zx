@@ -476,6 +476,10 @@ class _Open {
     return v == null ? null : int.tryParse(v);
   }
 
+  /// More commits than this in a file with no baseline yet: the first
+  /// look compacts it (see [maybeCompact]).
+  static const int firstLookGenerations = 64;
+
   void setBaseline(int bytes) {
     final d = db!;
     final kv = d.kvStores.contains(_metaStore)
@@ -499,7 +503,16 @@ class _Open {
     final size = length();
     final base = baseline();
     if (!force && base == null) {
-      setBaseline(size); // first look: remember where it stands
+      // First look. A file that already carries a long history was never
+      // compacted (written before compaction was on, or by an opener that
+      // had it off): compact it now, or it would only be compacted once it
+      // doubled from its bloated size. A young file just records where it
+      // stands.
+      if (d.generations.length > firstLookGenerations && size >= minGrowth) {
+        compact();
+        return true;
+      }
+      setBaseline(size);
       return false;
     }
     final grown = base != null && size > base * factor && size - base >= minGrowth;

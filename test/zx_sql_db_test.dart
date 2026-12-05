@@ -100,6 +100,28 @@ void main() {
     again.dispose();
   });
 
+  test('maybeCompact: a never-compacted file with a long history is '
+      'compacted at the first look', () {
+    // Written with compaction off, as a store opened with autoCompact:
+    // false did: hundreds of commits, no baseline.
+    final db = ZxSqlDb.open(path('old'), autoCompact: false);
+    db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+    final st = db.prepare('INSERT OR REPLACE INTO t VALUES (?, ?)');
+    for (var round = 0; round < 300; round++) {
+      st.execute([round % 20, 'value $round ${'x' * 4000}']);
+    }
+    final before = db.stats();
+    expect(before.generations, greaterThan(64));
+    expect(db.maybeCompact(minGrowth: 1), isTrue,
+        reason: 'no baseline and a long history: compact now');
+    final after = db.stats();
+    expect(after.fileBytes, lessThan(before.fileBytes ~/ 2));
+    expect(after.generations, lessThan(5));
+    expect(db.maybeCompact(minGrowth: 1), isFalse, reason: 'now it has a baseline');
+    expect(db.select('SELECT COUNT(*) c FROM t').single['c'], 20);
+    db.dispose();
+  });
+
   test('maybeCompact: only after growth, then the file shrinks', () {
     final db = ZxSqlDb.open(path('grow'));
     db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
