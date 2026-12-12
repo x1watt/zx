@@ -33,7 +33,7 @@ data, and from the command line, the library and SQL alike.
   guard (`-mmemuse`), the image size reader in `meta/arca_io.dart`.
 
 There is no SHA-1 per file, no index of file content text, no image
-decoder and no `find` command.
+decoder and no `search` command.
 
 ## 2. Where the new facts live: the database, keyed by content
 
@@ -63,9 +63,14 @@ later others), so a new one is a row, not a format change.
 **Why not new entry attributes?** A SHA-1 attribute would make every
 reader of the Index pay for it, and could only be added to an old
 archive by writing a full Index. The database costs nothing to those who
-do not search. One exception is kept open (question 1): an archive with no
-database support (multi-volume sets) gets an entry attribute and a
-lookup record instead, written in a full Index generation.
+do not search.
+
+**Multi-volume sets are left out** (owner, 2026-12-12): they have no
+database, so they get no extra index. `zx index` and `zx a -mindex` on a
+set stop with a warning (`a multi-volume archive has no index: search by
+SHA-1, text and image is not available`), and `zx search` there answers
+by SHA-256 and TLSH only (they are in the Index), saying what it cannot
+search.
 
 ## 3. Extractors and `zx index`
 
@@ -105,9 +110,11 @@ zx a -mindex=all photos.zx new/             # computed while adding (no second r
   commits in batches. It prints progress and a summary (files indexed,
   skipped, failed, time).
 - `zx a -mindex=...` runs the extractors on the source files as they are
-  read for compression, so a new archive is born indexed. The default
-  stays as today (SHA-256 and TLSH only) until the costs are measured
-  (section 7); `-mindex=all` may become the default later.
+  read for compression, so a new archive is born indexed.
+- **Optional, never by default** (owner, 2026-12-12): the index makes the
+  archive larger, so nothing is computed unless asked, with `-mindex` on
+  `zx a` or with `zx index` at any time later (the data is all in the
+  archive). Without it an archive stays as today: SHA-256 and TLSH.
 - Encrypted archives: the database is encrypted with the archive, so the
   index needs the password, like the data.
 
@@ -122,8 +129,10 @@ zx a -mindex=all photos.zx new/             # computed while adding (no second r
   (weight 1, below title and tags), with `ftsTokenize` / `ftsFold`, so
   queries keep their language (`a OR b`, `-word`, `prefix*`,
   `content:word`, `name:`, `tag:`).
-- No positions for now (the index has none): `"a b"` stays "both words".
-  Phrases are an open question (question 4).
+- **Phrases** (owner, 2026-12-12): the `content` field keeps word
+  positions, so `"digital voice"` finds the words next to each other, in
+  that order. Positions make that field's postings about 1.5 to 2 times
+  larger; measured in section 7. Stemming stays English only for now.
 
 ## 5. Images
 
@@ -188,18 +197,18 @@ the exact distance. Measured before choosing the band width (section 7);
 an exact scan (32 bytes a hash, 32 XOR-popcount operations) stays as the
 `exact` mode and the reference for recall.
 
-## 6. Finding: `zx find`, the library and SQL
+## 6. Searching: `zx search`, the library and SQL
 
 ```sh
-zx find photos.zx -sha1=2fd4e1c6...         # exact, by SHA-1
-zx find photos.zx -sha256=9f86d0...         # exact, by SHA-256
-zx find photos.zx cat.jpg                   # this file: exact copies, then
+zx search photos.zx -sha1=2fd4e1c6...         # exact, by SHA-1
+zx search photos.zx -sha256=9f86d0...         # exact, by SHA-256
+zx search photos.zx cat.jpg                   # this file: exact copies, then
                                             # similar bytes, then the same picture
-zx find photos.zx -image=cat.jpg -n20 -mmaxdist=40 -mrotate
-zx find photos.zx -like=report.pdf          # TLSH
-zx find notes.zx -text="antenna OR dipole -draft"
-zx find backups/*.zx cat.jpg                # several archives at once
-zx find photos.zx cat.jpg -mversion=2026-09-01 -json
+zx search photos.zx -image=cat.jpg -n20 -mmaxdist=40 -mrotate
+zx search photos.zx -like=report.pdf          # TLSH
+zx search notes.zx -text="antenna OR dipole -draft"
+zx search backups/*.zx cat.jpg                # several archives at once
+zx search photos.zx cat.jpg -mversion=2026-09-01 -json
 ```
 
 - The answer lists, per hit: archive, path, generation that wrote it,
@@ -214,7 +223,7 @@ zx find photos.zx cat.jpg -mversion=2026-09-01 -json
 
 Library (`ZxArchive`): `findBySha1`, `findSimilarImages(bytes or digest,
 n, maxDistance, rotate)`, `searchText(query, n)`, `index(extractors,
-progress)`, and `ZxFind.file(path)` for the combined query.
+progress)`, and `ZxSearch.file(path)` for the combined query.
 
 SQL (zxdb, zx deviations like `similar()`):
 
@@ -247,23 +256,37 @@ the archives are used on), under the 2 GB build limit:
 
 | Phase | Content | Done when |
 |---|---|---|
-| 1 | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx find -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
-| 2 | `text` extractor for text-like files, `content` field, `zx find -text` | search finds words inside files; incremental = rebuild (tested) |
-| 3 | PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx find -image`, `similar_image()` | the fixture set measured, threshold chosen |
+| 1 | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx search -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
+| 2 | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
+| 3 | PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
 | 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
 | 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`) | |
 | 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |
 
-## 9. Open questions (for the owner)
+## 9. Decisions (owner, 2026-12-12)
 
-1. Multi-volume sets have no database: give them entry attributes for
-   SHA-1 and PDQ (full Index generation), or say "index needs a
-   single-file archive"?
-2. Should `zx a` index by default (SHA-1 costs about as much as the
-   SHA-256 already computed; text and images more), or only with
-   `-mindex` until section 7 is measured?
-3. Crops and "picture inside a picture" (feature points): wanted, or is
-   "the same picture at any size and format, also rotated" enough?
-4. Text search with phrases (positions in the index) and other languages'
-   word rules (stemming is English only today): needed now?
-5. Name of the command: `zx find` (proposed), or `zx search`?
+1. Multi-volume sets: no index; a warning when one is asked for, and
+   search there by SHA-256 and TLSH only.
+2. Fingerprints are optional: only with `-mindex` or `zx index`, never by
+   default, on new and existing archives alike.
+3. Crops: open, see below.
+4. Phrase search: yes, with positions in the `content` field.
+5. The command is `zx search`.
+
+### Open: crops and "picture inside a picture"
+
+PDQ finds the same whole picture. A crop that removes more than a few
+percent of the edges, or a photo pasted into a larger one, changes the
+hash too much. Two ways to catch those, with their costs per image
+against PDQ's 32 bytes:
+
+| | Finds | Index size per image | Indexing time | Search |
+|---|---|---|---|---|
+| PDQ alone | same picture, any size or format | 32 B | 1x | Hamming bands, under 1 ms |
+| PDQ of regions (the centre and 4 quarters, plus the whole: 6 hashes) | moderate crops (a quarter to half cut away), a picture enlarged inside a frame | about 200 B | about 1.5x (one decode, six small DCTs) | the same index, 6 probes: still a few ms |
+| feature points (ORB: ~500 corners of 32 B each) | strong crops, rotations at any angle, overlays, a picture inside a collage | about 16 KB (500x) | 10 to 50x (a near full resolution decode) | a nearest-neighbour index over millions of descriptors: hundreds of MB of index for 100k photos, tens to hundreds of ms a query |
+
+Recommendation: PDQ alone in phase 3, region hashes as a later option
+(`-mindex=image:regions`) since they reuse everything; feature points
+only if a real need shows up, because their size and time are of a
+different order.
