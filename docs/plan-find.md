@@ -1,0 +1,269 @@
+# Finding files in an archive (plan, draft 1, 2026-12-12)
+
+Goal: find a file in a `.zx` archive by what it is, not by its name:
+
+| Query | Answer |
+|---|---|
+| a SHA-1 or SHA-256 (hex), or a file on disk | the entries with exactly those bytes |
+| a TLSH digest, or a file | entries with similar bytes (TLSH distance) |
+| words | entries whose text (content and metadata) matches, best first |
+| an image (any format, size, resolution) | entries that show the same picture, nearest first |
+
+It must work on archives that already exist, without rewriting their
+data, and from the command line, the library and SQL alike.
+
+## 1. What is there today
+
+- Every file entry has its **SHA-256** (attribute 0x6A) and a sorted lookup
+  table (record 0x30): `ZxArchive.findBySha256`, `zx_files WHERE sha256 = ?`.
+- Every file has a **TLSH** digest (0x6C, list 0x32), with a band index
+  (`db/system/tlsh_index.dart`, persisted as `zx_tlsh_*` trees when the
+  archive has a database): `ZxArchive.findSimilar`, `similar(q, n)` in SQL.
+- **zxdb** (format section 16): metadata tables keyed by content (SHA-256):
+  `zx_meta` (title, description, mime, `sha1` text from arca, tags, extra),
+  `zx_layers` (subtitles, transcripts, OCR...), `zx_media` (previews,
+  width/height), `zx_fingerprints` (sha256, algorithm, value, tool,
+  created), and a BM25 full-text index over the metadata
+  (`meta/fts.dart`, `fts_search()`), not over the files' own text.
+- A database commit is a generation that may write an **incremental Index**
+  (9.1.2): it does not rewrite entries or data.
+- Pieces to reuse: `crypto/sha1.dart`, `codec/deflate` (PNG), the zip
+  reader (docx, odt, epub), `ZxTextIndex` / `fts_text.dart`, the TLSH
+  band index shape, `ZxArchive.readRange`, the worker pool and memory
+  guard (`-mmemuse`), the image size reader in `meta/arca_io.dart`.
+
+There is no SHA-1 per file, no index of file content text, no image
+decoder and no `find` command.
+
+## 2. Where the new facts live: the database, keyed by content
+
+Every new fact is **derived from the bytes**, so it is stored once per
+content (SHA-256), in the archive's database, like the TLSH band index:
+
+- it applies to every copy and every generation that holds those bytes,
+  and follows renames;
+- adding it to an existing archive is a database commit: an incremental
+  Index, no entry or data block rewritten;
+- `AS OF` filters hits through the SHA-256 table of the generation asked,
+  as `similar()` does.
+
+Tables (trees of the storage contract, shown as their SQL view):
+
+| Tree / view | Key | Value |
+|---|---|---|
+| `zx_fingerprints` (exists) | sha256, algorithm | value, tool, created |
+| `zx_fp_lookup` (new) | algorithm, value, sha256 | empty: exact lookup by value (SHA-1, MD5 later) |
+| `zx_img_bands` (new) | band, band value, sha256 | empty: candidates for an image query (section 5) |
+| `zx_index_state` (new) | extractor id | version, last generation indexed, counts, errors |
+| full-text trees (exist) | | gain a `content` field (section 4) |
+
+Algorithms are values, not columns (`sha1`, `md5`, `pdq`, `pdq-dihedral`,
+later others), so a new one is a row, not a format change.
+
+**Why not new entry attributes?** A SHA-1 attribute would make every
+reader of the Index pay for it, and could only be added to an old
+archive by writing a full Index. The database costs nothing to those who
+do not search. One exception is kept open (question 1): an archive with no
+database support (multi-volume sets) gets an entry attribute and a
+lookup record instead, written in a full Index generation.
+
+## 3. Extractors and `zx index`
+
+One mechanism computes everything, now and later (metadata included):
+an **extractor** has an id and a version, says which files it takes (by
+size, name, magic bytes) and returns rows for the tables above. Planned:
+
+| Extractor | Takes | Gives |
+|---|---|---|
+| `sha1` | every file | `zx_fingerprints` + `zx_fp_lookup` |
+| `text` | text files, HTML, markdown, source, then PDF, docx/odt, epub | the `content` field of the full-text index |
+| `image` | JPEG, PNG, GIF, BMP, WebP (section 5) | `pdq` fingerprints, `zx_img_bands`, width/height in `zx_media` |
+| `exif` (later) | JPEG, TIFF, HEIC headers | date taken, camera, GPS in `zx_meta.extra` |
+| `tags` (later) | MP3, FLAC, MP4, PDF info | title, artist, album, duration in `zx_meta` |
+
+`zx_index_state` keeps, per extractor, its version and the last
+generation it covered, so:
+
+- the next run reads only content added since (by SHA-256: a content
+  already indexed is never read again);
+- a new extractor version reindexes only what it changed;
+- an interrupted run keeps what it committed (one commit per batch of
+  files or of N MiB, which is a generation).
+
+### Command line
+
+```sh
+zx index photos.zx                          # every extractor, what is missing
+zx index photos.zx -mindex=sha1,image       # only these
+zx index photos.zx -mindex=text -mreindex   # again from scratch
+zx index -mstatus photos.zx                 # what is indexed, by extractor
+zx a -mindex=all photos.zx new/             # computed while adding (no second read)
+```
+
+- `zx index` reads each content once (solid blocks in order, through the
+  worker pool, under `-mmemuse`), runs every chosen extractor on it, and
+  commits in batches. It prints progress and a summary (files indexed,
+  skipped, failed, time).
+- `zx a -mindex=...` runs the extractors on the source files as they are
+  read for compression, so a new archive is born indexed. The default
+  stays as today (SHA-256 and TLSH only) until the costs are measured
+  (section 7); `-mindex=all` may become the default later.
+- Encrypted archives: the database is encrypted with the archive, so the
+  index needs the password, like the data.
+
+## 4. Text
+
+- The `text` extractor turns a file into words: UTF-8 / UTF-16 / Latin-1
+  text (BOM and a byte check), HTML and XML with tags removed, markdown,
+  source code; then PDF text streams (Flate through `codec/deflate`), docx,
+  odt and epub (zip + XML), with a size cap per file (the first 1 MiB of
+  text by default, `-mtextmax`).
+- The words go into the existing full-text index as a new field `content`
+  (weight 1, below title and tags), with `ftsTokenize` / `ftsFold`, so
+  queries keep their language (`a OR b`, `-word`, `prefix*`,
+  `content:word`, `name:`, `tag:`).
+- No positions for now (the index has none): `"a b"` stays "both words".
+  Phrases are an open question (question 4).
+
+## 5. Images
+
+### The algorithm: PDQ
+
+The requirement is the same picture found whatever its format, size or
+resolution: a JPEG of a PNG, a thumbnail of a photo, a recompressed copy.
+That is a **perceptual hash**. Candidates:
+
+| | Robust to | Not to | Size |
+|---|---|---|---|
+| aHash / dHash | resize, format | strong recompression, contrast | 64 bit |
+| pHash (DCT) | resize, format, recompression | crop, rotation | 64 bit |
+| **PDQ** (Meta, open source, BSD) | resize, format, recompression, brightness, light blur | crop beyond a few %, rotation (except its 8 dihedral variants) | 256 bit |
+| feature points (ORB, SIFT) | crop, rotation, overlays | (heavy: hundreds of descriptors per image) | KBs |
+
+Choice: **PDQ**. It is pHash's idea (the DCT of a downsampled luminance
+image) done carefully: a 64x64 image after a two-pass Jarosz box filter,
+the 16x16 low frequencies of its DCT, each bit set by comparison with the
+median, plus a quality score (flat or tiny images say so instead of
+matching everything). It is documented, has a reference implementation
+and test vectors to check a port bit for bit, and is used at scale for
+exactly this question (same picture, different file). Two images match
+when the Hamming distance of their hashes is at most about 31 of 256
+bits, a threshold `-mmaxdist` can change.
+
+Its 8 **dihedral variants** (rotations by 90 degrees and mirrors) come
+from the same DCT almost for free, so `-mrotate` finds a picture turned
+sideways or flipped, by querying 8 hashes instead of one.
+
+Crops and pictures inside other pictures are left for later (question 3):
+they need feature points, ten to a hundred times the cost, and are a
+different question ("contains") from "the same picture".
+
+### Decoding, in pure Dart
+
+zx has no dependencies, so it decodes images itself, and only as far as
+PDQ needs (a luminance image of at most about 512 px a side):
+
+| Format | How |
+|---|---|
+| JPEG (baseline and progressive) | the DC coefficients only when the image is large: an 8x smaller image without the inverse DCT, which is what PDQ wants anyway; a full decode for small images |
+| PNG | inflate (exists) and unfilter, every colour type and bit depth, Adam7 |
+| GIF | LZW, the first frame |
+| BMP | uncompressed and RLE |
+| WebP | VP8L (lossless) and VP8 (lossy, the key frame), later if the first four are not enough |
+| HEIC / AVIF | its embedded JPEG thumbnail when there is one, else skipped (the codecs are too large to port) |
+
+Only the luminance (Y) is kept, so memory stays small: a decode is bounded
+by the reduced image, never the full one, and workers run under the
+memory guard. EXIF orientation is applied before hashing.
+
+### The index for "nearest images"
+
+256-bit hashes compared by Hamming distance, searched like the TLSH band
+index: the hash cut into 16 bands of 16 bits, a band value a term in
+`zx_img_bands`. By the pigeonhole principle two hashes within distance 15
+share a band exactly; to reach the matching threshold (about 31) the
+query also probes each band's values at distance 1 (16 x 17 probes), as
+the TLSH index does with its probe level, and candidates are ranked by
+the exact distance. Measured before choosing the band width (section 7);
+an exact scan (32 bytes a hash, 32 XOR-popcount operations) stays as the
+`exact` mode and the reference for recall.
+
+## 6. Finding: `zx find`, the library and SQL
+
+```sh
+zx find photos.zx -sha1=2fd4e1c6...         # exact, by SHA-1
+zx find photos.zx -sha256=9f86d0...         # exact, by SHA-256
+zx find photos.zx cat.jpg                   # this file: exact copies, then
+                                            # similar bytes, then the same picture
+zx find photos.zx -image=cat.jpg -n20 -mmaxdist=40 -mrotate
+zx find photos.zx -like=report.pdf          # TLSH
+zx find notes.zx -text="antenna OR dipole -draft"
+zx find backups/*.zx cat.jpg                # several archives at once
+zx find photos.zx cat.jpg -mversion=2026-09-01 -json
+```
+
+- The answer lists, per hit: archive, path, generation that wrote it,
+  size, how it matched (`sha256`, `sha1`, `tlsh 23`, `image 12`, `text
+  4.1`) and every path of the same content in that generation.
+- A file given without a switch is hashed (SHA-256, SHA-1, TLSH, PDQ when
+  it is an image) and all of them are asked: the "is this already in my
+  backups" question in one command.
+- An archive with no index for an algorithm says so and suggests
+  `zx index` (`no image index: run zx index -mindex=image photos.zx`);
+  SHA-256 and TLSH always work (they are in the Index).
+
+Library (`ZxArchive`): `findBySha1`, `findSimilarImages(bytes or digest,
+n, maxDistance, rotate)`, `searchText(query, n)`, `index(extractors,
+progress)`, and `ZxFind.file(path)` for the combined query.
+
+SQL (zxdb, zx deviations like `similar()`):
+
+```sql
+SELECT path FROM zx_files WHERE sha1 = x'2fd4...';          -- via zx_fp_lookup
+SELECT path, distance FROM similar_image('photos/cat.jpg', 20);
+SELECT path, distance FROM similar_image(:pdq, 50, 31);
+SELECT path, score FROM fts_search('content:antenna', 20);
+SELECT pdq(:bytes), sha1(:bytes);                           -- scalar functions
+```
+
+## 7. Measuring before deciding
+
+Done before any default changes, on n5 and on a Pi (the slowest machine
+the archives are used on), under the 2 GB build limit:
+
+- **Correctness**: PDQ against the reference test vectors (bit exact).
+  The decoders against reference decodes of a fixture set.
+- **Image matching**: one fixture set of photos, each written as JPEG at
+  qualities 95/75/40, PNG, GIF, WebP, at full size, half, 512 px and
+  thumbnail, plus rotations and mirrors, and unrelated photos. Report
+  recall (same picture found) and false matches against `-mmaxdist`,
+  to pick the default threshold.
+- **Cost**: files per second and MiB per second of `zx index` per
+  extractor, peak memory, database growth per 10k files; query time for
+  each kind at 10k and 1M files (synthetic hashes, as the TLSH bench).
+- Then decide which extractors `zx a` runs by default.
+
+## 8. Phases
+
+| Phase | Content | Done when |
+|---|---|---|
+| 1 | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx find -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
+| 2 | `text` extractor for text-like files, `content` field, `zx find -text` | search finds words inside files; incremental = rebuild (tested) |
+| 3 | PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx find -image`, `similar_image()` | the fixture set measured, threshold chosen |
+| 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
+| 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`) | |
+| 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |
+
+## 9. Open questions (for the owner)
+
+1. Multi-volume sets have no database: give them entry attributes for
+   SHA-1 and PDQ (full Index generation), or say "index needs a
+   single-file archive"?
+2. Should `zx a` index by default (SHA-1 costs about as much as the
+   SHA-256 already computed; text and images more), or only with
+   `-mindex` until section 7 is measured?
+3. Crops and "picture inside a picture" (feature points): wanted, or is
+   "the same picture at any size and format, also rotated" enough?
+4. Text search with phrases (positions in the index) and other languages'
+   word rules (stemming is English only today): needed now?
+5. Name of the command: `zx find` (proposed), or `zx search`?
