@@ -447,6 +447,15 @@ class PathBar extends StatelessWidget {
   final List<Widget> prefix;
   final PathEdit? edit;
   final bool compact;
+
+  /// The hint of the filter box (null: the folder filter's).
+  final String? filterHint;
+
+  /// Enter in the filter box (null: nothing).
+  final void Function(String)? onFilterSubmit;
+
+  /// Shown after the filter box.
+  final Widget? trailing;
   const PathBar({
     super.key,
     required this.model,
@@ -458,6 +467,9 @@ class PathBar extends StatelessWidget {
     this.prefix = const [],
     this.edit,
     this.compact = false,
+    this.filterHint,
+    this.onFilterSubmit,
+    this.trailing,
   });
 
   @override
@@ -587,9 +599,11 @@ class PathBar extends StatelessWidget {
               : 'Up out of ${model.displayName} (Backspace)',
           filter: filter,
           filterFocus: filterFocus,
-          filterHint: 'Filter this folder',
-          filterActive: model.filter.isNotEmpty,
+          filterHint: filterHint ?? 'Filter this folder',
+          filterActive: model.filter.isNotEmpty || model.inSearch,
           onFilter: (v) => model.filter = v,
+          onFilterSubmit: onFilterSubmit,
+          trailing: trailing,
         );
       },
     );

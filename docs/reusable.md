@@ -47,6 +47,9 @@ writing a new feature.
 | `ZxPdq.hashes`, `ZxPdq.distance` | `lib/src/image/pdq.dart` | Same-picture detection (dedup of photos, "already in my backups"), 256-bit Hamming distances. |
 | `zxSearchArchive`, `ZxSearchQuery.ofContent` / `ofBytes` | `lib/src/db/index/content_search.dart` | Every search by content (CLI, `ZxArchive.search`, an app's search box): one query of hashes, words and a picture, hits with how they matched, notes for missing indexes. |
 | `ZxContentIndexer.afterUpdate`, `parseIds` | `lib/src/db/index/content_index.dart` | Keeping an index current after any write of an archive (`-mindex`, or the index it has). |
+| `ZxMatch`, `ZxSearchHit`, `ZxSearchResult`, `ZxSearchNote` | `lib/src/search_types.dart` | Holding search results in a user interface; plain Dart, exported by `zx_client.dart` too (browser builds). |
+| `foundBy`, `foundLine`, `folderOf`, `ContentSearchBar` | `app/lib/src/ui/content_search_ui.dart` | Saying how a file was found, and the bar over results (count, missing index with "Index this archive", close). |
+| `ArchiveModel.showFound` / `closeSearch` / `hitOf`, `SortColumn.found` | `app/lib/src/archive_model.dart` | Showing any flat list of archive items in place of the folder (rank order kept as a sort column, the folder's sort restored on close). |
 | `ZxMetaSchema.lookupFingerprint` | `lib/src/db/meta/meta_store.dart` | The contents with a given fingerprint value (`zx_fp_lookup`, kept by every write of `zx_fingerprints`). |
 
 ## zxdb full-text search

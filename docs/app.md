@@ -11,6 +11,16 @@ background isolates: the window never freezes).
   Forward, Up), a sortable file list (Name, Size, Packed, Ratio, Modified,
   Method, Encrypted, CRC), multi selection, a quick filter and a preview
   of text and images.
+- Search a .zx archive (docs/plan-find.md): typing in the box filters the
+  folder; Enter searches the whole archive, names and words inside files
+  (`"a phrase"`, `OR`, `-word`, `prefix*`, as in `zx search`). The
+  picture button next to the box picks a file on disk and finds its
+  copies, the same picture (resized, turned, mirrored, other format) and
+  similar files. Results replace the folder, best first, with their
+  folder and a Found by column; any column sorts them, Esc or the close
+  button goes back. Without an index only names and exact copies are
+  searched, and the bar offers Index this archive (it writes a new
+  version, then searches again).
 - Extract (all or the selection, with or without paths, overwrite policy
   with a per file question: Yes, No, Yes to all, No to all, Keep both,
   Cancel), extract here, test, open a file with its default program.

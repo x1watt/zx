@@ -12,6 +12,7 @@ export 'src/zx_client_native.dart'
 
 export 'src/api_types.dart';
 export 'src/zx_types.dart';
+export 'src/search_types.dart';
 export 'src/io/streams.dart' show SevenZipException, SevenZipError;
 export 'src/format/zx/zx_seal_types.dart';
 export 'src/db/sql/sql_result.dart';

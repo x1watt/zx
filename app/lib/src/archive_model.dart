@@ -8,7 +8,19 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:zx/zx_client.dart';
 
-enum SortColumn { name, size, packed, ratio, modified, method, encrypted, crc }
+enum SortColumn {
+  name,
+  size,
+  packed,
+  ratio,
+  modified,
+  method,
+  encrypted,
+  crc,
+
+  /// How a search found the file; ascending is the search's own ranking.
+  found,
+}
 
 class FolderStats {
   int files = 0;
@@ -58,6 +70,78 @@ class ArchiveModel extends ChangeNotifier {
 
   /// Bumped when the archive changes on disk (for the views that cache).
   int generation = 0;
+
+  // ---- search by content (.zx) ----
+
+  List<(ZxItem, ZxSearchHit)>? _found;
+  Map<String, ZxSearchHit> _hitOf = const {};
+  Map<String, int> _rank = const {};
+
+  /// The sort of the folder, back when the search is closed.
+  (SortColumn, bool)? _sortBeforeSearch;
+  Set<ZxSearchNote> _foundNotes = const {};
+  String _foundFor = '';
+  bool _searching = false;
+
+  /// The list shows the results of a search, not a folder.
+  bool get inSearch => _found != null;
+
+  /// A search is running.
+  bool get searching => _searching;
+
+  /// What the search shown was for (the words, or the file's name).
+  String get foundFor => _foundFor;
+
+  /// What the search shown could not do (no index of a kind).
+  Set<ZxSearchNote> get foundNotes => _foundNotes;
+
+  /// How [path] was found by the search shown, or null.
+  ZxSearchHit? hitOf(String path) => _hitOf[path];
+
+  void startSearch(String what) {
+    _searching = true;
+    _foundFor = what;
+    notifyListeners();
+  }
+
+  /// Shows [r] (for [what]) in place of the folder.
+  void showFound(String what, ZxSearchResult r) {
+    final l = <(ZxItem, ZxSearchHit)>[];
+    for (final h in r.hits) {
+      final i = item(h.path);
+      if (i != null) l.add((i, h));
+    }
+    _found = l;
+    _hitOf = {for (final (i, h) in l) i.path: h};
+    _rank = {for (var k = 0; k < l.length; k++) l[k].$1.path: k};
+    // the best first, as the search ranked them
+    _sortBeforeSearch ??= (_sortColumn, _ascending);
+    _sortColumn = SortColumn.found;
+    _ascending = true;
+    _foundNotes = r.notes;
+    _foundFor = what;
+    _searching = false;
+    _clearSelection();
+    _anchor = null;
+    _rows = null;
+    _rowIndex = const {};
+    _rowsSize = null;
+    notifyListeners();
+  }
+
+  /// Back to the folder.
+  void closeSearch() {
+    if (_found == null && !_searching) return;
+    _dropFound();
+    _searching = false;
+    // what was selected was among the results
+    _clearSelection();
+    _anchor = null;
+    _rows = null;
+    _rowIndex = const {};
+    _rowsSize = null;
+    notifyListeners();
+  }
 
   ArchiveModel(
     this._archive, {
@@ -296,8 +380,21 @@ class ArchiveModel extends ChangeNotifier {
     _setDir(_forward.removeLast());
   }
 
+  void _dropFound() {
+    _found = null;
+    _hitOf = const {};
+    _rank = const {};
+    _foundNotes = const {};
+    if (_sortBeforeSearch case (final c, final up)) {
+      _sortColumn = c;
+      _ascending = up;
+      _sortBeforeSearch = null;
+    }
+  }
+
   void _setDir(String d) {
     _dir = d;
+    _dropFound();
     _filter = '';
     _clearSelection();
     _anchor = null;
@@ -439,6 +536,8 @@ class ArchiveModel extends ChangeNotifier {
     // a write added a version: the selector lists it
     if (!isOldVersion) allVersions = _archive.versions;
     generation++;
+    // the items found were of the archive before the write
+    _dropFound();
     _rows = null;
     _rowIndex = const {};
     _rowsSize = null;
@@ -469,7 +568,10 @@ class ArchiveModel extends ChangeNotifier {
   // ---- rows ----
 
   List<ZxItem> _computeRows() {
-    var l = _archive.children(_dir).toList();
+    final found = _found;
+    var l = found == null
+        ? _archive.children(_dir).toList()
+        : [for (final (i, _) in found) i];
     if (_filter.isNotEmpty) {
       final f = _filter.toLowerCase();
       l = l.where((i) => i.name.toLowerCase().contains(f)).toList();
@@ -495,6 +597,8 @@ class ArchiveModel extends ChangeNotifier {
           c = (a.encrypted ? 1 : 0).compareTo(b.encrypted ? 1 : 0);
         case SortColumn.crc:
           c = (a.crc ?? -1).compareTo(b.crc ?? -1);
+        case SortColumn.found:
+          c = (_rank[a.path] ?? 1 << 30).compareTo(_rank[b.path] ?? 1 << 30);
       }
       if (c == 0) c = _cmpName(a.name, b.name);
       return _ascending ? c : -c;

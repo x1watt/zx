@@ -207,10 +207,12 @@ extension ExplorerActions on BrowserPageState {
                   .catchError((Object _) => Uint8List(0)),
             )
           : null,
-      subtitle: [
-        if (!i.isDir) formatBytes(m.sizeOf(i)),
-        formatDate(i.modified),
-      ].where((s) => s.isNotEmpty).join('   '),
+      subtitle: m.hitOf(i.path) != null
+          ? foundLine(i.path, m.hitOf(i.path)!)
+          : [
+              if (!i.isDir) formatBytes(m.sizeOf(i)),
+              formatDate(i.modified),
+            ].where((s) => s.isNotEmpty).join('   '),
     );
   }
 

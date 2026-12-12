@@ -1,6 +1,7 @@
 // The file list of the current folder: sortable columns, multi selection
 // with ctrl and shift, double click, context menu. Rows are built lazily.
 
+import 'content_search_ui.dart' show foundBy, folderOf;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +40,9 @@ const kColumns = <ColumnSpec>[
   ColumnSpec(SortColumn.encrypted, 'Enc.', 44),
   ColumnSpec(SortColumn.crc, 'CRC', 84),
 ];
+
+/// The column of search results: how each file was found.
+const kFoundColumn = ColumnSpec(SortColumn.found, 'Found by', 170);
 
 class FileList extends StatefulWidget {
   final ArchiveModel model;
@@ -160,7 +164,7 @@ class _FileListState extends State<FileList> {
         final sel = m.selection;
         return LayoutBuilder(
           builder: (context, box) {
-            final cols = visibleColumns(box.maxWidth);
+            final cols = visibleColumns(box.maxWidth, found: m.inSearch);
             return Column(
               children: [
                 _Header(model: m, columns: cols),
@@ -182,7 +186,7 @@ class _FileListState extends State<FileList> {
                     },
                     child: _dropHere(
                       rows.isEmpty
-                          ? _EmptyHint(filtered: m.filter.isNotEmpty)
+                          ? _EmptyHint(filtered: m.filter.isNotEmpty, found: m.inSearch)
                           : Scrollbar(
                               controller: _scroll,
                               thumbVisibility: true,
@@ -249,7 +253,7 @@ extension on _FileListState {
 
 /// The columns that fit in [width], the name keeping at least 220 pixels
 /// (the others are dropped in the reverse order of [_priority]).
-List<ColumnSpec> visibleColumns(double width) {
+List<ColumnSpec> visibleColumns(double width, {bool found = false}) {
   const priority = [
     SortColumn.size,
     SortColumn.modified,
@@ -259,7 +263,7 @@ List<ColumnSpec> visibleColumns(double width) {
     SortColumn.encrypted,
     SortColumn.crc,
   ];
-  var room = width - 22 - 220;
+  var room = width - 22 - 220 - (found ? kFoundColumn.width! : 0);
   final keep = <SortColumn>{SortColumn.name};
   for (final c in priority) {
     final w = kColumns.firstWhere((x) => x.column == c).width!;
@@ -268,21 +272,28 @@ List<ColumnSpec> visibleColumns(double width) {
     keep.add(c);
   }
   return [
-    for (final c in kColumns)
+    for (final c in kColumns) ...[
       if (keep.contains(c.column)) c,
+      if (found && c.column == SortColumn.name) kFoundColumn,
+    ],
   ];
 }
 
 class _EmptyHint extends StatelessWidget {
   final bool filtered;
-  const _EmptyHint({required this.filtered});
+  final bool found;
+  const _EmptyHint({required this.filtered, this.found = false});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Center(
       child: Text(
-        filtered ? 'No items match the filter' : 'This folder is empty',
+        filtered
+            ? 'No items match the filter'
+            : found
+            ? 'Nothing found'
+            : 'This folder is empty',
         style: TextStyle(color: cs.onSurfaceVariant),
       ),
     );
@@ -419,8 +430,19 @@ class _Row extends StatelessWidget {
                       Icon(icon, size: 18, color: color),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          item.name,
+                        child: Text.rich(
+                          TextSpan(
+                            text: item.name,
+                            children: [
+                              // a search result: its folder, how found
+                              if (model.hitOf(item.path) != null &&
+                                  folderOf(item.path).isNotEmpty)
+                                TextSpan(
+                                  text: '    ${folderOf(item.path)}',
+                                  style: base.copyWith(color: dim),
+                                ),
+                            ],
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: base.copyWith(color: fg),
@@ -461,6 +483,12 @@ class _Row extends StatelessWidget {
                     : const SizedBox(),
               ),
               SortColumn.crc => text(formatCrc(item.crc), c),
+              SortColumn.found => text(
+                model.hitOf(item.path) == null
+                    ? ''
+                    : foundBy(model.hitOf(item.path)!),
+                c,
+              ),
             },
         ],
       ),

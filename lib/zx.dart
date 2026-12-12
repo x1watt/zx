@@ -134,8 +134,8 @@ export 'src/format/zx/zx_format.dart'
 export 'src/util/tlsh.dart' show Tlsh, tlshDistance;
 export 'src/db/index/content_index.dart'
     show ZxIndexResult, ZxIndexStatus, ZxIndexProgress, zxExtractors;
-export 'src/db/index/content_search.dart'
-    show ZxSearchQuery, ZxSearchHit, ZxSearchResult, ZxMatch, ZxSearchNote;
+export 'src/db/index/content_search.dart' show ZxSearchQuery;
+export 'src/search_types.dart';
 export 'src/image/image_luma.dart' show zxDecodeLuma, zxIsPicture, ZxLumaImage;
 export 'src/image/pdq.dart' show ZxPdq, ZxPdqHash, ZxPdqDihedral;
 export 'src/version.dart' show zxVersionString;

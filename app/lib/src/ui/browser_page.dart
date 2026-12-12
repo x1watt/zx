@@ -37,6 +37,7 @@ import 'file_list.dart';
 import 'format_utils.dart';
 import 'panels.dart';
 import 'preview_pane.dart';
+import 'content_search_ui.dart';
 import 'readme_view.dart';
 import 'seal_badge.dart';
 import 'data_view.dart';
@@ -786,6 +787,68 @@ class BrowserPageState extends State<BrowserPage> {
     if (f != null) await openArchive(f);
   }
 
+  // ---- search by content (.zx) ----
+
+  /// Searches the archive shown for [words] (names and words inside
+  /// files) or for the file at [file] (its copies, the same picture,
+  /// similar files); the results take the place of the folder.
+  Future<void> _searchArchive({String? words, String? file}) async {
+    final m = _model;
+    if (m == null || m.archive.format != 'zx') return;
+    if (file == null && (words == null || words.trim().isEmpty)) {
+      m.closeSearch();
+      return;
+    }
+    final what = file == null ? words!.trim() : p.basename(file);
+    _lastSearch = (words, file);
+    // the filter would hide the results that matched inside the files
+    _filter.clear();
+    m.filter = '';
+    m.startSearch(what);
+    _listFocus.requestFocus();
+    try {
+      final r = await m.archive.search(words: words, file: file);
+      if (!mounted || _model != m) return;
+      m.showFound(what, r);
+    } on Object catch (e) {
+      m.closeSearch();
+      if (mounted) {
+        await showErrorDialog(context, title: 'Search', message: errorText(e));
+      }
+    }
+  }
+
+  /// The last search (words, file), run again after an index is made.
+  (String?, String?) _lastSearch = (null, null);
+
+  Future<void> _findFileInArchive() async {
+    final m = _model;
+    if (m == null) return;
+    final files = await _s.picker.pickFiles(
+      initialDirectory: p.dirname(m.root.archive.path),
+    );
+    if (files.isEmpty || !mounted) return;
+    await _searchArchive(file: files.first);
+  }
+
+  /// Makes the content index of the archive shown, then searches again.
+  Future<void> _indexArchive() async {
+    final m = _model;
+    if (m == null) return;
+    final (words, file) = _lastSearch;
+    final done = await _guard(
+      'Index',
+      () => runWithProgress(
+        context,
+        'Indexing ${p.basename(m.archive.path)}',
+        (pr) => m.archive.index(),
+      ),
+    );
+    if (done == null || !mounted) return;
+    m.refresh();
+    await _searchArchive(words: words, file: file);
+  }
+
   /// Closes the archive: back to the folder that holds it.
   void closeArchive() => _exitToFs();
 
@@ -1043,7 +1106,9 @@ class BrowserPageState extends State<BrowserPage> {
       _fs.back();
       return;
     }
-    if (m.canBack) {
+    if (m.inSearch || m.searching) {
+      m.closeSearch();
+    } else if (m.canBack) {
       m.back();
     } else if (m.parent != null) {
       leaveNested();
@@ -1680,6 +1745,7 @@ class BrowserPageState extends State<BrowserPage> {
       _filter.clear();
       _fsFilter.clear();
       m?.filter = '';
+      m?.closeSearch();
       _fs.stopSearch();
       _fs.filter = '';
       _listFocus.requestFocus();
@@ -1723,6 +1789,8 @@ class BrowserPageState extends State<BrowserPage> {
     } else if (k == LogicalKeyboardKey.escape) {
       if (m.filter.isNotEmpty) {
         m.filter = '';
+      } else if (m.inSearch || m.searching) {
+        m.closeSearch();
       } else {
         m.clearSelection();
       }
@@ -2372,6 +2440,22 @@ class BrowserPageState extends State<BrowserPage> {
   Widget _mainView(bool narrow, ColorScheme cs) {
     final view = _mainListView(narrow, cs);
     final m = _model;
+    if (m != null && (m.inSearch || m.searching) && !_dataTab) {
+      return Column(
+        children: [
+          ListenableBuilder(
+            listenable: m,
+            builder: (context, _) => ContentSearchBar(
+              model: m,
+              onIndex: m.archive.capabilities.canAdd
+                  ? () => unawaited(_indexArchive())
+                  : null,
+            ),
+          ),
+          Expanded(child: view),
+        ],
+      );
+    }
     if (m == null ||
         (_dataTab && _whyNotDb() == null) ||
         !_s.settings.showReadme ||
@@ -2636,6 +2720,7 @@ class BrowserPageState extends State<BrowserPage> {
   Widget _pathBar(bool narrow) {
     final m = _model;
     if (m != null) {
+      final zx = m.archive.format == 'zx';
       return PathBar(
         model: m,
         filter: _filter,
@@ -2646,6 +2731,18 @@ class BrowserPageState extends State<BrowserPage> {
         prefix: _fsCrumbs(p.dirname(m.root.archive.path), current: false),
         edit: _pathEdit,
         compact: narrow,
+        filterHint: zx ? 'Filter · Enter searches all' : null,
+        onFilterSubmit: zx ? (v) => unawaited(_searchArchive(words: v)) : null,
+        trailing: zx
+            ? IconButton(
+                key: const Key('search-file'),
+                tooltip: 'Find a file in this archive: its copies, '
+                    'the same picture, similar files',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => unawaited(_findFileInArchive()),
+                icon: const Icon(Icons.image_search_rounded, size: 20),
+              )
+            : null,
       );
     }
     final cs = Theme.of(context).colorScheme;
