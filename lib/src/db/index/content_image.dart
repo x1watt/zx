@@ -5,16 +5,29 @@
 // hash kept, so the same picture is found at another size, format,
 // compression or brightness, turned by 90 degrees or mirrored.
 //
+// Levels good and best add the feature points of each picture
+// (features.dart): 64 of the picture as PDQ reads it (512 px a side), or
+// 256 of a sharper read (1024 px), so a picture is also found cropped,
+// turned at any angle, in a frame, a screenshot or a collage, or with
+// text on top. A search compares the points of the picture asked with
+// those of every picture kept.
+//
 // Trees (in the database's transaction):
 //   zx_img_hashes  key (first INT), value: the pictures of one batch, 65
 //                  bytes each: sha256 (32), PDQ hash (32), quality (1)
 //   zx_img_stats   key ('N') [pictures], ('next') [the next first]
+//   zx_img_points_good, zx_img_points_best
+//                  key (first INT), value: the pictures of one batch,
+//                  each sha256 (32) then its points (ZxFeatures.encode)
+//   zx_img_points_stats  key ('N', level), ('next', level)
 // 65 bytes a picture (6.5 MB for 100,000) and no per-picture keys: a
 // search reads them all, which takes milliseconds at that size and finds
 // every hash within any distance, exactly.
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../image/features.dart';
 import '../../image/image_luma.dart';
 import '../../image/pdq.dart';
 import '../keycodec.dart';
@@ -114,6 +127,140 @@ abstract final class ZxContentImages {
   }
 }
 
+/// The levels of feature points (docs/plan-find.md 5).
+enum ZxImageLevel {
+  /// 64 points of the picture at 512 px a side (PDQ's read of it, read
+  /// again when that was under 256 px: a JPEG read from its DC terms).
+  good(64, zxLumaMaxSide, 2048, ZxFeaturePoints.minInliers),
+
+  /// 256 points of the picture at 1024 px a side, always fully decoded
+  /// up to 8192 px.
+  best(256, 1024, 8192, 10);
+
+  /// Points kept, the largest side read, the side from which a JPEG is
+  /// read from its DC terms, points that must agree.
+  final int points, maxSide, dcFrom, minInliers;
+  const ZxImageLevel(this.points, this.maxSide, this.dcFrom, this.minInliers);
+
+  /// The luminance this level finds points in, of the picture [bytes];
+  /// [decoded] is PDQ's read of it when there is one.
+  ZxLumaImage? luma(Uint8List bytes, [ZxLumaImage? decoded]) {
+    if (this == good &&
+        decoded != null &&
+        math.max(decoded.width, decoded.height) >= 256) {
+      return decoded;
+    }
+    return zxDecodeLuma(bytes, maxSide: maxSide, dcFrom: dcFrom);
+  }
+
+  /// The extractor's id: image-good, image-best.
+  String get id => 'image-$name';
+
+  String get _tree => 'zx_img_points_$name';
+}
+
+/// One picture found by its points: [inliers] of them agree.
+class ZxPointsMatch {
+  final Uint8List sha256;
+  final int inliers;
+  const ZxPointsMatch(this.sha256, this.inliers);
+}
+
+abstract final class ZxContentPoints {
+  static const String _stats = 'zx_img_points_stats';
+
+  static int _stat(ZxTree? t, String k, ZxImageLevel l) {
+    final v = t?.get(encodeKey([k, l.name]));
+    return v == null ? 0 : decodeRecord(v).first as int;
+  }
+
+  /// Pictures with points of [level].
+  static int pictures(ZxSnapshot s, ZxImageLevel level) =>
+      _stat(s.tree(_stats), 'N', level);
+
+  /// Writes [batch] (sha256, points) of [level] in [t].
+  static void write(
+      ZxWriteTxn t, ZxImageLevel level, List<(Uint8List, ZxFeatures)> batch) {
+    if (batch.isEmpty) return;
+    final tree = t.tree(level._tree) ?? t.createTree(level._tree);
+    final st = t.tree(_stats) ?? t.createTree(_stats);
+    var size = 0;
+    for (final (_, f) in batch) {
+      size += 32 + ZxFeatures.encodedSize(f.count);
+    }
+    final v = Uint8List(size);
+    var o = 0;
+    for (final (sha, f) in batch) {
+      v.setRange(o, o + 32, sha);
+      f.encode(v, o + 32);
+      o += 32 + ZxFeatures.encodedSize(f.count);
+    }
+    final first = _stat(st, 'next', level);
+    tree.put(encodeKey([first]), v);
+    st.put(
+        encodeKey(['next', level.name]), encodeRecord([first + batch.length]));
+    st.put(encodeKey(['N', level.name]),
+        encodeRecord([_stat(st, 'N', level) + batch.length]));
+  }
+
+  /// Deletes the points of [level].
+  static void clear(ZxWriteTxn t, ZxImageLevel level) {
+    if (t.tree(level._tree) != null) t.dropTree(level._tree);
+    final st = t.tree(_stats);
+    st?.delete(encodeKey(['N', level.name]));
+    st?.delete(encodeKey(['next', level.name]));
+  }
+
+  /// The pictures whose points of [level] agree with [query] (the points
+  /// of a picture found at that level), the most agreeing first.
+  static List<ZxPointsMatch> search(
+      ZxSnapshot s, ZxImageLevel level, ZxFeatures query) {
+    final t = s.tree(level._tree);
+    if (t == null) return const [];
+    final out = <ZxPointsMatch>[];
+    final c = t.scan();
+    try {
+      while (c.moveNext()) {
+        final v = c.value;
+        var o = 0;
+        while (o + 38 <= v.length) {
+          final n = v[o + 36] | v[o + 37] << 8;
+          final f = ZxFeatures.decode(v, o + 32);
+          final k = ZxFeaturePoints.inliers(query, f);
+          if (k >= level.minInliers) {
+            out.add(ZxPointsMatch(Uint8List.fromList(v.sublist(o, o + 32)), k));
+          }
+          o += 32 + ZxFeatures.encodedSize(n);
+        }
+      }
+    } finally {
+      c.close();
+    }
+    return out..sort((a, b) => b.inliers.compareTo(a.inliers));
+  }
+}
+
+/// The last picture decoded, so the extractors of one file decode it once.
+(Uint8List, ZxLumaImage?)? _lastDecoded;
+
+/// The luminance of the picture [bytes] (content [sha256]) as PDQ reads
+/// it, decoded once for all the extractors that want it.
+ZxLumaImage? _decodeOnce(Uint8List sha256, Uint8List bytes) {
+  final l = _lastDecoded;
+  if (l != null && _same(l.$1, sha256)) return l.$2;
+  final img = zxDecodeLuma(bytes);
+  _lastDecoded = (sha256, img);
+  return img;
+}
+
+bool _same(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 /// Extensions of the pictures the image index reads.
 const Set<String> zxImageExtensions = {
   'jpg',
@@ -179,7 +326,10 @@ class ZxImageExtractor extends ZxExtractor {
   @override
   void finish(ZxIndexSink sink) {
     if (_not) return;
-    final h = hashesOf(_buf.takeBytes(), const [ZxPdqDihedral.original]);
+    final img = _decodeOnce(_sha!, _buf.takeBytes());
+    if (img == null) return;
+    final h = ZxPdq.hashes(
+        img.data, img.height, img.width, const [ZxPdqDihedral.original]);
     if (h != null) _batch.add((_sha!, h.first));
   }
 
@@ -191,4 +341,45 @@ class ZxImageExtractor extends ZxExtractor {
 
   @override
   void reset(ZxWriteTxn t) => ZxContentImages.clear(t);
+}
+
+/// The feature points of every picture the image index reads, at [level]
+/// (image levels good and best).
+class ZxImagePointsExtractor extends ZxImageExtractor {
+  final ZxImageLevel level;
+  final List<(Uint8List, ZxFeatures)> _points = [];
+  ZxImagePointsExtractor(this.level);
+
+  @override
+  String get id => level.id;
+  @override
+  int get version => 1;
+
+  /// The points of the picture [bytes] at [level], or null when it is
+  /// not a picture zx reads.
+  static ZxFeatures? pointsOf(Uint8List bytes, ZxImageLevel level) {
+    final img = level.luma(bytes, zxDecodeLuma(bytes));
+    return img == null ? null : ZxFeaturePoints.detect(img, level.points);
+  }
+
+  @override
+  void finish(ZxIndexSink sink) {
+    if (_not) return;
+    final bytes = _buf.takeBytes();
+    final pdq = _decodeOnce(_sha!, bytes);
+    if (pdq == null) return; // not a picture zx reads
+    final img = level.luma(bytes, pdq);
+    if (img != null) {
+      _points.add((_sha!, ZxFeaturePoints.detect(img, level.points)));
+    }
+  }
+
+  @override
+  void flush(ZxIndexSink sink) {
+    ZxContentPoints.write(sink.txn, level, _points);
+    _points.clear();
+  }
+
+  @override
+  void reset(ZxWriteTxn t) => ZxContentPoints.clear(t, level);
 }

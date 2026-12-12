@@ -195,8 +195,8 @@ so a search can always use the lower levels.
 | A search | under 1 ms | a few ms | tens to hundreds of ms |
 | Memory while indexing | small (the reduced image) | small | the full grey image, up to about 50 MB for a 50 MP photo |
 
-The sizes and times are estimates to be replaced by the measures of
-section 7, and `zx index -mstatus` and the end of every `zx index` print
+The sizes and times above are the first estimates; the measures, and
+what good became, are in "As built (levels good and best)" below, and `zx index -mstatus` and the end of every `zx index` print
 the real figures for that archive (pictures, index size, time).
 
 Command line:
@@ -219,6 +219,52 @@ zx search photos.zx -image=cat.jpg -mlevel=normal   # faster, whole pictures onl
 - `zx search` reports at which level each hit matched (`image 12`,
   `image region 18`, `image points 64%`), so a person sees why a picture
   was found.
+
+### As built (levels good and best, 2026-12-12)
+
+Measured first, on 20 photos (system wallpapers and pictures, not
+committed) and 380 variants: crops of 10, 25, 50 and 75% (centre,
+corner, one side), frames at 80 and 60%, a screenshot with a bar, turned
+by 15 and 45 degrees, text and a block on top, the photo at 40 and 25%
+of a collage.
+
+- **PDQ of fixed regions does not find crops.** With the centre and 4
+  quarters (or corners at two thirds), a crop of 10% from a corner is as
+  far (median 90 bits) as an unrelated photo (from 70): PDQ hashes the
+  whole frame, any shift changes it. Only a crop that happens to be one
+  of the regions matched. So good is not region hashes.
+- **Feature points find them**, at both levels, with different budgets.
+  ORB-like (FAST-9 on a pyramid, Harris ranking, intensity-centroid
+  angle, 256 steered tests of zx's own seeded pattern); two pictures
+  match when their mutual best pairs (ratio 0.8) agree on one similarity
+  transform (RANSAC, scale 1/10 to 10, 3% of the side): 8 points at
+  good, 10 at best. No unrelated pair reached 6 (good) or 8 (best).
+
+| found of 20 | normal | good | best |
+|---|---|---|---|
+| crop 10% / 25% / 50% / 75% | 5 / 0 / 0 / 0 | 19 / 19 / 18 / 9 | 20 / 20 / 19 / 15 |
+| frame 80% / 60% | 0 / 0 | 19 / 18 | 20 / 19 |
+| screenshot (bar on top) | 0 | 20 | 20 |
+| turned 15 / 45 degrees | 0 / 0 | 18 / 16 | 19 / 19 |
+| text and a block on top | 0 | 4 | 17 |
+| in a collage at 40% / 25% | 0 / 0 | 0 / 0 | 16 / 11 |
+
+| | normal | good | best |
+|---|---|---|---|
+| Kept | PDQ (65 bytes) | 64 points of the 512 px read (about 2 KB) | 256 points of a 1024 px read (about 7 KB) |
+| Indexing, a picture | the decode (13 ms here) and the hash | + 15 ms; JPEGs of 1024 to 2047 px are read again in full (their DC terms give under 256 px) | 75 ms; JPEGs decoded in full up to 8192 px |
+| A search, a picture kept | 1 µs | 60 µs | 0.7 ms |
+
+- The decoders take `maxSide` and `dcFrom` (the JPEG side from which
+  the DC terms alone are read); PDQ's defaults are unchanged, so its
+  hashes are too.
+- Normalising every picture to one working size before finding points
+  made things worse; the pyramid already covers the scales.
+- `-mindex=image:good|best` adds the level (and normal); `image:normal`
+  drops both; `all` stays sha1, text, image. `image:best` prints its
+  cost and asks (`-y`).
+- Not yet: an index for the points (a search reads them all, which is
+  fine to some 10,000 pictures at best); measuring on a larger photo set.
 
 ### Decoding, in pure Dart
 
@@ -339,9 +385,9 @@ the archives are used on), under the 2 GB build limit:
 | 2 (done 2026-12-12) | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
 | 3 (done 2026-12-12) | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
 | 4 (done 2026-12-12, but SQL functions; the app's search box done 2026-12-12) | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
-| 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (region hashes) | the crop fixtures found at good, not at normal |
+| 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (feature points, done 2026-12-12) | the crop fixtures found at good, not at normal (done) |
 | 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |
-| 7 | image level **best**: ORB feature points, their index, the size and time estimate before indexing | collage and strong crop fixtures found; size and time printed match the measures |
+| 7 | image level **best**: ORB feature points (done 2026-12-12, without an index of the points), the size and time estimate before indexing (done) | collage and strong crop fixtures found; size and time printed match the measures |
 
 ## 9. Decisions (owner, 2026-12-12)
 

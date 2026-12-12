@@ -1342,6 +1342,15 @@ use the key codec of the database; "record" is its record encoding.
 - `image`: `zx_img_hashes` key (first picture number), value: 65 bytes a
   picture (sha256, PDQ hash in the reference's hex order, quality
   0..100); `zx_img_stats` keys ('N'), ('next').
+- `image-good`, `image-best`: `zx_img_points_good` / `zx_img_points_best`
+  key (first picture number), value: per picture its sha256 (32 bytes),
+  then width, height and the number of points n (16 bits each, little
+  endian), n descriptors of 256 bits (8 little-endian 32-bit words each:
+  bit i of the descriptor is bit i % 32 of word i / 32) and n places (x,
+  y, 16 bits each, in eighths of a pixel of the width x height picture);
+  `zx_img_points_stats` keys ('N', level), ('next', level). The
+  descriptors are zx's own (lib/src/image/features.dart): a reader that
+  matches points must compute those of a query the same way.
 
 ## 17. Seals (signed generations)
 

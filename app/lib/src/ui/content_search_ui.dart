@@ -15,6 +15,7 @@ String foundBy(ZxSearchHit h) => switch (h.match) {
   ZxMatch.image => 'Same picture',
   ZxMatch.imageTurned => 'Same picture, turned',
   ZxMatch.imageMirrored => 'Same picture, mirrored',
+  ZxMatch.imagePart => 'Same picture, cropped or edited',
   ZxMatch.similar => 'Similar file',
 };
 

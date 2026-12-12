@@ -222,6 +222,7 @@ int runSearchCommand(List<String> args, CliIo io) {
       q.sha1 ??= fq.sha1;
       q.tlsh ??= fq.tlsh;
       q.image = fq.image;
+      q.picture = fq.picture;
       if (fq.plainPicture) {
         notes.add('$f is too plain a picture to look for by how it looks');
       }
@@ -282,7 +283,9 @@ int runSearchCommand(List<String> args, CliIo io) {
               'size': h.size,
               'generation': h.generation,
               'match': h.match,
-              if (h.distance != null) 'distance': h.distance,
+              if (h.distance != null)
+                h.match == ZxMatch.imagePart.label ? 'points' : 'distance':
+                    h.distance,
             })}\n');
       }
     } else if (hits.isNotEmpty) {

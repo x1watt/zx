@@ -11,6 +11,10 @@ enum ZxMatch {
   image('image'),
   imageTurned('image turned'),
   imageMirrored('image mirrored'),
+
+  /// By its feature points (image levels good and best): cropped, framed,
+  /// turned at any angle, with text on top, in a collage.
+  imagePart('image points'),
   similar('tlsh');
 
   /// The word `zx search` shows.
@@ -48,7 +52,8 @@ class ZxSearchHit {
   final int generation;
   final ZxMatch match;
 
-  /// Bits that differ (image), or the TLSH distance (similar).
+  /// Bits that differ (image), the feature points that agree (image
+  /// points), or the TLSH distance (similar).
   final int? distance;
   const ZxSearchHit(this.path, this.entry, this.size, this.generation,
       this.match, this.distance);

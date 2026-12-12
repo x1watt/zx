@@ -218,6 +218,7 @@ zx seal -full book.zx                     # who signed what; was it changed?
 zx index photos.zx                        # SHA-1 of every file, for search
 zx search photos.zx cat.jpg               # is this file in the archive?
 zx search docs.zx "digital voice"         # words in names and inside files
+zx index -mindex=image:good photos.zx     # pictures also found cropped or framed
 
 # The README of an archive
 zx readme project.zx                      # the README.md at its top

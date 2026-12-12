@@ -394,6 +394,9 @@ zx index photos.zx                       # every index, what is missing (sha1, t
 zx index photos.zx -mindex=sha1          # only this one
 zx index photos.zx -mstatus              # what is indexed, and up to which generation
 zx index photos.zx -mreindex             # again from nothing
+zx index photos.zx -mindex=image:good    # pictures also cropped, framed, turned at any angle
+zx index photos.zx -mindex=image:best    # also with text on top, in a collage (asks first; -y)
+zx index photos.zx -mindex=image:normal  # drops good and best
 zx search photos.zx cat.jpg              # this file: copies, the same picture, similar bytes
 zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
 zx search photos.zx -sha256=9f86d0...
@@ -429,14 +432,33 @@ picture given to `zx search` is then found at any size, format or
 compression, lighter or darker, turned by 90 degrees or mirrored: `image
 12` (the bits that differ, of 256; up to 31 is the same picture), `image
 turned`, `image mirrored`. Crops beyond a few percent and pictures inside
-other pictures are not found (levels good and best, docs/plan-find.md).
+other pictures are not found by it.
 Very plain pictures (one colour, a gradient) are not compared. It costs 65
 bytes a picture; a 12 MP JPEG takes about 90 ms to read (15 ms when
 progressive), a 12 MP PNG 0.7 s.
 
+Two more levels keep **feature points** of each picture (corners and
+the pattern around them, as ORB) and find a picture whose points agree
+on one placement, scale and angle, `image points N` (N points agree):
+
+| | `image:good` | `image:best` |
+|---|---|---|
+| Also finds | crops (19 of 20 with a quarter cut away, 17 of 20 with half), a picture in a frame or a screenshot, turned at any angle | also text or logos on top (17 of 20), a picture inside a collage (16 of 20 at 40% of its side, 11 of 20 at 25%) |
+| Keeps | 64 points of the picture at 512 px a side, about 2 KB a picture | 256 points at 1024 px, about 7 KB a picture |
+| Indexing | about 15 ms a picture more (40 ms for a JPEG of 1000 to 2000 px, read again more sharply) | about 75 ms a picture, a 12 MP JPEG decoded in full |
+| A search | about 0.06 ms a picture (6 s for 100,000) | about 0.7 ms a picture (7 s for 10,000) |
+
+Measured on 20 photos and 380 variants of them; no unrelated photo was
+matched (at most 5 and 7 points agree, against 8 and 10 needed). The
+search uses the highest level the archive has. `image:best` prints its
+cost for the archive (pictures, size, time) and asks before it starts,
+`-y` answers yes (needed without a terminal). `image:normal` drops the
+points of both levels; their space is freed at the next compaction. An
+archive keeps the levels it has up to date at every update.
+
 A FILE is an argument that is a file on disk but not a .zx archive
 (`-file=` for a name that is one); any other argument is a word. The answer lists each match (`name`, `text`, `sha256`,
-`sha1`, `image N`, `tlsh N` with the distance), the size, the generation that wrote the content and
+`sha1`, `image N`, `image points N`, `tlsh N` with the distance or the points), the size, the generation that wrote the content and
 the path; `-n` (20) bounds the similar files and the text matches,
 `-mmaxdist` (100) the TLSH distance. Exit
 code 0 when something was found, 1 when nothing, 2 on an error.
@@ -450,9 +472,11 @@ From Dart, on an open archive: `ZxArchive.index()`, `indexStatus()` and
 `search(words:, bytes:, file:)`, which gives the hits (path, how each
 matched, distance) and notes for what could not be searched; `add` keeps
 an index up to date. Lower down: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor(),
-ZxTextExtractor(), ZxImageExtractor()])`, `ZxContentText.search(snapshot,
-query)`, `ZxContentImages.search(snapshot, hashes)`, `zxDecodeLuma` and
-`ZxPdq.hashes` (`lib/src/image`) and
+ZxTextExtractor(), ZxImageExtractor(), ZxImagePointsExtractor(level)])`,
+`ZxContentText.search(snapshot, query)`, `ZxContentImages.search(snapshot,
+hashes)`, `ZxContentPoints.search(snapshot, level, points)`,
+`zxDecodeLuma`, `ZxPdq.hashes` and `ZxFeaturePoints.detect` / `inliers`
+(`lib/src/image`) and
 `ZxContentIndexer.status` (`lib/src/db/index/content_index.dart`);
 `ZxMetaSchema.lookupFingerprint(snapshot, 'sha1', digest)` gives the
 contents with a fingerprint. In SQL the fingerprints are rows of

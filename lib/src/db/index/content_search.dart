@@ -37,6 +37,10 @@ class ZxSearchQuery {
   /// The PDQ hashes of a picture in its 8 orientations.
   List<ZxPdqHash>? image;
 
+  /// The picture itself, for the feature points (image levels good and
+  /// best), when it is one zx reads.
+  Uint8List? picture;
+
   /// The picture given is too plain to compare.
   bool plainPicture = false;
 
@@ -73,8 +77,9 @@ class ZxSearchQuery {
       final h = ZxImageExtractor.hashesOf(p);
       if (h != null && h.first.quality < ZxPdq.minQuality) {
         q.plainPicture = true;
-      } else {
+      } else if (h != null) {
         q.image = h;
+        q.picture = p;
       }
     }
     return q;
@@ -186,6 +191,25 @@ ZxSearchResult zxSearchArchive(ZxArchiveView view, String path, ZxSearchQuery q,
           }
           if (found >= n) break;
         }
+      }
+    }
+    // the feature points, of the highest level the archive has
+    final picture = q.picture;
+    if (picture != null && snap != null) {
+      for (final level in ZxImageLevel.values.reversed) {
+        if (status[level.id] == null) continue;
+        final f = ZxImagePointsExtractor.pointsOf(picture, level);
+        if (f == null) break;
+        var found = 0;
+        for (final m in ZxContentPoints.search(snap, level, f)) {
+          for (final i in v.findBySha256(m.sha256)) {
+            if (seen.contains(i)) continue;
+            add(i, ZxMatch.imagePart, m.inliers);
+            found++;
+          }
+          if (found >= n) break;
+        }
+        break;
       }
     }
     final tlsh = q.tlsh;

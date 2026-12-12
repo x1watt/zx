@@ -21,9 +21,9 @@ bool zxIsGif(Uint8List b) =>
 
 bool zxIsBmp(Uint8List b) => b.length > 26 && b[0] == 0x42 && b[1] == 0x4d;
 
-ZxLumaImage? zxDecodeGifLuma(Uint8List b) {
+ZxLumaImage? zxDecodeGifLuma(Uint8List b, {int maxSide = zxLumaMaxSide}) {
   try {
-    return _gif(b);
+    return _gif(b, maxSide);
   } on _Error {
     return null;
   } on RangeError {
@@ -31,9 +31,9 @@ ZxLumaImage? zxDecodeGifLuma(Uint8List b) {
   }
 }
 
-ZxLumaImage? zxDecodeBmpLuma(Uint8List b) {
+ZxLumaImage? zxDecodeBmpLuma(Uint8List b, {int maxSide = zxLumaMaxSide}) {
   try {
-    return _bmp(b);
+    return _bmp(b, maxSide);
   } on _Error {
     return null;
   } on RangeError {
@@ -53,7 +53,7 @@ Float64List _palette(Uint8List b, int p, int n, int step, {bool bgr = false}) {
   return out;
 }
 
-ZxLumaImage? _gif(Uint8List b) {
+ZxLumaImage? _gif(Uint8List b, int maxSide) {
   if (!zxIsGif(b)) return null;
   var p = 13;
   final flags = b[10];
@@ -109,7 +109,7 @@ ZxLumaImage? _gif(Uint8List b) {
     for (var i = 0; i < h; i++) {
       rowOf[interlaced ? order[i] : i] = i;
     }
-    final r = ZxLumaReducer(w, h);
+    final r = ZxLumaReducer(w, h, maxSide: maxSide);
     final row = Float64List(w);
     for (var y = 0; y < h; y++) {
       final s = rowOf[y] * w;
@@ -184,7 +184,7 @@ Uint8List _lzw(Uint8List d, int minCode, int n) {
   return out;
 }
 
-ZxLumaImage? _bmp(Uint8List b) {
+ZxLumaImage? _bmp(Uint8List b, int maxSide) {
   if (!zxIsBmp(b)) return null;
   int u16(int p) => b[p] | b[p + 1] << 8;
   int u32(int p) => b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24;
@@ -239,7 +239,7 @@ ZxLumaImage? _bmp(Uint8List b) {
     return ((v & m) >> shift) * 255 ~/ max;
   }
 
-  final r = ZxLumaReducer(w, h);
+  final r = ZxLumaReducer(w, h, maxSide: maxSide);
   final row = Float64List(w);
   if (comp == 1 || comp == 2) {
     // RLE8 / RLE4: into indexes, bottom-up

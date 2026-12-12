@@ -841,7 +841,9 @@ class ZxArchive {
   }
 
   /// .zx: makes the content index that [search] uses (docs/plan-find.md):
-  /// the extractors [only] names (sha1, text, image; null: all), reading
+  /// the extractors [only] names (sha1, text, image, or image:good,
+  /// image:best for pictures cropped or edited, image:normal to drop
+  /// those; null: sha1, text, image), reading
   /// only what is not indexed yet; [reindex] starts again from nothing.
   /// An archive with an index keeps it up to date at every [add] by
   /// itself. Throws a ZxDbException for a multi-volume archive.
@@ -860,6 +862,7 @@ class ZxArchive {
         }
         final db = ZxDatabase.open(p, password: pw);
         try {
+          ZxContentIndexer.dropAbove(db, only?.join(','));
           return ZxContentIndexer.run(
               db, view, [for (final id in ids) zxExtractors[id]!()],
               reindex: reindex);

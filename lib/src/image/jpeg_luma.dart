@@ -178,9 +178,14 @@ bool zxIsJpeg(Uint8List b) =>
 /// The luminance of the JPEG [b], at most [zxLumaMaxSide] a side and
 /// turned as its EXIF orientation says; null when it is not a JPEG zx
 /// reads.
-ZxLumaImage? zxDecodeJpegLuma(Uint8List b) {
+///
+/// A picture of [dcFrom] pixels a side or more (default: twice [maxSide])
+/// is read from its DC terms alone, an eighth of its size.
+ZxLumaImage? zxDecodeJpegLuma(Uint8List b,
+    {int maxSide = zxLumaMaxSide, int? dcFrom}) {
   try {
-    return _decode(b);
+    return _decode(
+        b, maxSide, dcFrom ?? _dcOnlySide * maxSide ~/ zxLumaMaxSide);
   } on _JpegError {
     return null;
   } on RangeError {
@@ -188,7 +193,7 @@ ZxLumaImage? zxDecodeJpegLuma(Uint8List b) {
   }
 }
 
-ZxLumaImage? _decode(Uint8List b) {
+ZxLumaImage? _decode(Uint8List b, int maxSide, int dcFrom) {
   if (!zxIsJpeg(b)) return null;
   final quant = List<Int32List?>.filled(4, null);
   final dcTables = List<_Huffman?>.filled(4, null);
@@ -286,7 +291,7 @@ ZxLumaImage? _decode(Uint8List b) {
           c.blocksPerColumnMcu = mcusY * c.v;
         }
         y = comps.first;
-        dcOnly = math.max(width, height) >= _dcOnlySide;
+        dcOnly = math.max(width, height) >= dcFrom;
         final nb = y.blocksPerLineMcu * y.blocksPerColumnMcu;
         coef = Int32List(dcOnly ? nb : nb * 64);
       case 0xc3 ||
@@ -331,7 +336,7 @@ ZxLumaImage? _decode(Uint8List b) {
         if (dcOnly && !progressive) {
           // baseline: the DC terms are all read
           return _finish(yc, co, quant[yc.tq], dcOnly, width, height, hmax,
-              vmax, orientation);
+              vmax, orientation, maxSide);
         }
         continue;
     }
@@ -339,8 +344,8 @@ ZxLumaImage? _decode(Uint8List b) {
   }
   final yc = y, co = coef;
   if (yc == null || co == null) return null;
-  return _finish(
-      yc, co, quant[yc.tq], dcOnly, width, height, hmax, vmax, orientation);
+  return _finish(yc, co, quant[yc.tq], dcOnly, width, height, hmax, vmax,
+      orientation, maxSide);
 }
 
 int _scan(
@@ -536,7 +541,7 @@ int _scan(
 }
 
 ZxLumaImage _finish(_Component y, Int32List coef, Int32List? q, bool dcOnly,
-    int width, int height, int hmax, int vmax, int orientation) {
+    int width, int height, int hmax, int vmax, int orientation, int maxSide) {
   if (q == null) throw _JpegError('no quantization table');
   final cw = (width * y.h + hmax - 1) ~/ hmax;
   final ch = (height * y.v + vmax - 1) ~/ vmax;
@@ -544,7 +549,7 @@ ZxLumaImage _finish(_Component y, Int32List coef, Int32List? q, bool dcOnly,
   ZxLumaImage img;
   if (dcOnly) {
     final w = y.blocksPerLine, h = y.blocksPerColumn;
-    final r = ZxLumaReducer(w, h);
+    final r = ZxLumaReducer(w, h, maxSide: maxSide);
     final row = Float64List(w);
     for (var by = 0; by < h; by++) {
       for (var bx = 0; bx < w; bx++) {
@@ -555,7 +560,7 @@ ZxLumaImage _finish(_Component y, Int32List coef, Int32List? q, bool dcOnly,
     }
     img = r.finish();
   } else {
-    final r = ZxLumaReducer(cw, ch);
+    final r = ZxLumaReducer(cw, ch, maxSide: maxSide);
     final rows = Float64List(8 * cw);
     final f = Float64List(64), t = Float64List(64);
     for (var by = 0; by < y.blocksPerColumn; by++) {

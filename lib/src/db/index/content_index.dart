@@ -108,7 +108,13 @@ final Map<String, ZxExtractor Function()> zxExtractors = {
   'sha1': ZxSha1Extractor.new,
   'text': ZxTextExtractor.new,
   'image': ZxImageExtractor.new,
+  'image-good': () => ZxImagePointsExtractor(ZxImageLevel.good),
+  'image-best': () => ZxImagePointsExtractor(ZxImageLevel.best),
 };
+
+/// What `all` indexes: the image level normal only (the feature points
+/// make an archive much larger, so they are asked by name).
+const List<String> zxDefaultExtractors = ['sha1', 'text', 'image'];
 
 /// What one extractor has covered (`zx index -mstatus`).
 class ZxIndexStatus {
@@ -197,9 +203,24 @@ class ZxContentIndexer {
     if (list == null ||
         list.trim().isEmpty ||
         list.trim().toLowerCase() == 'all') {
-      return zxExtractors.keys.toList();
+      return zxDefaultExtractors;
     }
-    final ids = [for (final s in list.split(',')) s.trim().toLowerCase()];
+    final ids = <String>[];
+    for (var s in list.split(',')) {
+      s = s.trim().toLowerCase();
+      // image:normal, image:good, image:best (each with the level normal)
+      switch (s) {
+        case 'image:normal':
+          s = 'image';
+        case 'image:good' || 'image:best':
+          ids.add('image');
+          s = 'image-${s.substring(6)}';
+        case 'all':
+          ids.addAll(zxDefaultExtractors);
+          continue;
+      }
+      if (!ids.contains(s)) ids.add(s);
+    }
     for (final id in ids) {
       if (!zxExtractors.containsKey(id)) {
         throw ArgumentError(
@@ -207,6 +228,74 @@ class ZxContentIndexer {
       }
     }
     return ids;
+  }
+
+  /// The extractors a `-mindex=` list takes away: the image levels above
+  /// the one it names (image:normal drops good and best, image:good
+  /// drops best).
+  static List<String> dropsOf(String? list) {
+    if (list == null) return const [];
+    final out = <String>{};
+    for (final s in list.split(',')) {
+      switch (s.trim().toLowerCase()) {
+        case 'image:normal':
+          out.addAll(['image-good', 'image-best']);
+        case 'image:good':
+          out.add('image-best');
+      }
+    }
+    return out.toList();
+  }
+
+  /// The distinct contents of the last generation of [archive] that [x]
+  /// wants, and their bytes: what a first run of [x] reads.
+  static (int, int) wanted(ZxArchiveView archive, ZxExtractor x) {
+    final gens = archive.generations;
+    if (gens.isEmpty) return (0, 0);
+    final seen = <String>{};
+    var n = 0, bytes = 0;
+    for (final e in archive.indexOf(gens.last).entries) {
+      final sha = e.sha256;
+      if (e.kind != ZxKind.file || sha == null || e.unsupported != null) {
+        continue;
+      }
+      if (!x.wants(e.path, e.size) || !seen.add(String.fromCharCodes(sha))) {
+        continue;
+      }
+      n++;
+      bytes += e.size;
+    }
+    return (n, bytes);
+  }
+
+  /// Drops from [db] the image levels a `-mindex=` [list] goes below
+  /// ([dropsOf]); returns the ids dropped (empty: none was there).
+  static List<String> dropAbove(ZxDatabase db, String? list) {
+    final drops = dropsOf(list);
+    if (drops.isEmpty) return const [];
+    final st = status(db.readSnapshot());
+    final there = [
+      for (final id in drops)
+        if (st[id] != null) id
+    ];
+    if (there.isEmpty) return const [];
+    db.transaction((t) {
+      for (final id in there) {
+        drop(t, zxExtractors[id]!());
+      }
+    }, comment: 'content index: drop ${there.join(',')}');
+    return there;
+  }
+
+  /// Forgets everything [x] wrote, its state and done marks, in [t].
+  static void drop(ZxWriteTxn t, ZxExtractor x) {
+    final done = t.tree(doneTree);
+    if (done != null) {
+      final from = encodeKey([x.id]);
+      done.deleteRange(from: from, to: prefixEnd(from));
+    }
+    t.tree(stateTree)?.delete(encodeKey([x.id]));
+    x.reset(t);
   }
 
   /// After an update of the archive at [path]: indexes what the update
@@ -274,14 +363,8 @@ class ZxContentIndexer {
     ];
     if (restart.isNotEmpty) {
       db.transaction((t) {
-        final done = t.tree(doneTree);
         for (final x in restart) {
-          if (done != null) {
-            final from = encodeKey([x.id]);
-            done.deleteRange(from: from, to: prefixEnd(from));
-          }
-          t.tree(stateTree)?.delete(encodeKey([x.id]));
-          x.reset(t);
+          drop(t, x);
         }
       },
           comment:

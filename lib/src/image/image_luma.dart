@@ -9,7 +9,7 @@ import 'jpeg_luma.dart';
 import 'luma.dart';
 import 'png_luma.dart';
 
-export 'luma.dart' show ZxLumaImage;
+export 'luma.dart' show ZxLumaImage, zxLumaMaxSide;
 
 /// Whether zx reads pictures that start like [b] (16 bytes are enough).
 bool zxIsPicture(Uint8List b) =>
@@ -17,12 +17,18 @@ bool zxIsPicture(Uint8List b) =>
 
 /// The luminance of the picture [b], or null when zx does not read it.
 /// A broken or cut file gives null, whatever its decoder ran into.
-ZxLumaImage? zxDecodeLuma(Uint8List b) {
+/// [maxSide] bounds its sides (larger: sharper, slower, more memory); a
+/// JPEG of [dcFrom] pixels a side or more is read at an eighth of its size
+/// (zxDecodeJpegLuma).
+ZxLumaImage? zxDecodeLuma(Uint8List b,
+    {int maxSide = zxLumaMaxSide, int? dcFrom}) {
   try {
-    if (zxIsJpeg(b)) return zxDecodeJpegLuma(b);
-    if (zxIsPng(b)) return zxDecodePngLuma(b);
-    if (zxIsGif(b)) return zxDecodeGifLuma(b);
-    if (zxIsBmp(b)) return zxDecodeBmpLuma(b);
+    if (zxIsJpeg(b)) {
+      return zxDecodeJpegLuma(b, maxSide: maxSide, dcFrom: dcFrom);
+    }
+    if (zxIsPng(b)) return zxDecodePngLuma(b, maxSide: maxSide);
+    if (zxIsGif(b)) return zxDecodeGifLuma(b, maxSide: maxSide);
+    if (zxIsBmp(b)) return zxDecodeBmpLuma(b, maxSide: maxSide);
   } on Exception {
     return null;
   } on RangeError {

@@ -25,9 +25,9 @@ bool zxIsPng(Uint8List b) =>
 
 class _PngError implements Exception {}
 
-ZxLumaImage? zxDecodePngLuma(Uint8List b) {
+ZxLumaImage? zxDecodePngLuma(Uint8List b, {int maxSide = zxLumaMaxSide}) {
   try {
-    return _decode(b);
+    return _decode(b, maxSide);
   } on _PngError {
     return null;
   } on RangeError {
@@ -42,7 +42,7 @@ ZxLumaImage? zxDecodePngLuma(Uint8List b) {
 int _u32(Uint8List b, int p) =>
     b[p] << 24 | b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3];
 
-ZxLumaImage? _decode(Uint8List b) {
+ZxLumaImage? _decode(Uint8List b, int maxSide) {
   if (!zxIsPng(b)) return null;
   var p = 8;
   var w = 0, h = 0, depth = 0, type = 0, interlace = 0;
@@ -158,7 +158,7 @@ ZxLumaImage? _decode(Uint8List b) {
   if (interlace == 0) {
     final n = (w * bitsPerPixel + 7) >> 3;
     var cur = Uint8List(n + 1), prev = Uint8List(n + 1);
-    final r = ZxLumaReducer(w, h);
+    final r = ZxLumaReducer(w, h, maxSide: maxSide);
     final row = Float64List(w);
     for (var y = 0; y < h; y++) {
       readFully(cur, n + 1);
@@ -205,7 +205,7 @@ ZxLumaImage? _decode(Uint8List b) {
   }
   final src = full ?? first;
   final sw = full != null ? w : pw0, sh = full != null ? h : ph0;
-  final r = ZxLumaReducer(sw, sh);
+  final r = ZxLumaReducer(sw, sh, maxSide: maxSide);
   for (var y = 0; y < sh; y++) {
     r.addRow(src, y * sw);
   }
