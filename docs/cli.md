@@ -372,6 +372,46 @@ role is handed over in two steps: the new admin prints its acceptance
 compaction (`-mcompact`) needs the admin key, as it seals the rewritten
 archive again. Volume sets can not be sealed.
 
+### Finding files by content: `zx index` and `zx search`
+
+`zx search` finds files in .zx archives by what they are, not by their
+names (plan and later phases: docs/plan-find.md). Every archive can be
+searched by SHA-256 and by similar bytes (TLSH), which are in its Index.
+More needs the archive's **content index**, which is never made unless
+asked, because it makes the archive larger: `zx index` computes it, now
+the SHA-1 of every file, into the archive's database. It reads only the
+content not indexed yet (a content stored twice is read once, and a
+second run reads only what later updates added), commits a batch at a
+time (an interrupted run keeps its batches), and rewrites no data: each
+batch is a small database generation. A multi-volume archive has no
+database, so `zx index` refuses it with a warning and `zx search` finds
+files in it by SHA-256 and TLSH only.
+
+```sh
+zx index photos.zx                       # every index, what is missing (now: sha1)
+zx index photos.zx -mindex=sha1          # only this one
+zx index photos.zx -mstatus              # what is indexed, and up to which generation
+zx index photos.zx -mreindex             # again from nothing
+zx search photos.zx cat.jpg              # this file: exact copies, then similar bytes
+zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
+zx search photos.zx -sha256=9f86d0...
+zx search photos.zx -like=report.pdf     # similar bytes (or -like=T1... a TLSH digest)
+zx search a.zx b.zx cat.jpg -json        # several archives, JSON lines
+zx search photos.zx cat.jpg -mversion=2026-09-01   # as of a date or generation
+```
+
+A FILE is any argument that is not a .zx archive (`-file=` for a name
+that is one). The answer lists each match (`sha256`, `sha1`, `tlsh N`
+with the distance), the size, the generation that wrote the content and
+the path; `-n` (20) and `-mmaxdist` (100) bound the similar files. Exit
+code 0 when something was found, 1 when nothing, 2 on an error.
+
+From Dart: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor()])` and
+`ZxContentIndexer.status` (`lib/src/db/index/content_index.dart`);
+`ZxMetaSchema.lookupFingerprint(snapshot, 'sha1', digest)` gives the
+contents with a fingerprint. In SQL the fingerprints are rows of
+`zx_fingerprints` (algorithm `sha1`, the 20 byte digest as the value).
+
 ### The README of an archive: `zx readme`
 
 An archive describes itself with a `README.md` at its top (and each folder

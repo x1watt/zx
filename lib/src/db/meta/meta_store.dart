@@ -13,6 +13,10 @@
 //   zx_media         PK (sha256, kind, n): caption, width, height,
 //                    time_offset, mime, content_ref, data (BLOB)
 //   zx_fingerprints  PK (sha256, algorithm): value, tool, created
+//   zx_fp_lookup     key (algorithm, value, sha256), empty value: the
+//                    content that has a fingerprint, found by its value
+//                    (SHA-1 and the like; docs/plan-find.md 2). Kept by
+//                    every write of zx_fingerprints, SQL ones included.
 //
 // Field semantics follow arca (arca_core library.dart LibraryFile,
 // sidecars.dart, core_service.dart _placeSubtitles; whitepaper appendices
@@ -162,11 +166,39 @@ abstract final class ZxMetaSchema {
 
   static const all = [meta, layers, media, fingerprints];
 
+  /// The reverse of zx_fingerprints: (algorithm, value, sha256) -> empty.
+  static const fpLookupTree = 'zx_fp_lookup';
+
+  static Uint8List fpLookupKey(String algorithm, Object value,
+          [Uint8List? sha256]) =>
+      encodeKey([algorithm, value, if (sha256 != null) sha256]);
+
+  /// The contents (sha256) whose fingerprint [algorithm] is [value].
+  static List<Uint8List> lookupFingerprint(
+      ZxSnapshot s, String algorithm, Object value) {
+    final t = s.tree(fpLookupTree);
+    if (t == null) return const [];
+    final from = fpLookupKey(algorithm, value);
+    final out = <Uint8List>[];
+    final c = t.scan(from: from, to: prefixEnd(from));
+    try {
+      while (c.moveNext()) {
+        final k = decodeKey(c.key);
+        final sha = k.length == 3 ? k[2] : null;
+        if (sha is Uint8List) out.add(sha);
+      }
+    } finally {
+      c.close();
+    }
+    return out;
+  }
+
   /// Creates the metadata and full-text trees that are missing.
   static void create(ZxWriteTxn t) {
     for (final s in all) {
       if (t.tree(s.name) == null) t.createTree(s.name);
     }
+    if (t.tree(fpLookupTree) == null) t.createTree(fpLookupTree);
     ZxFts.createTrees(t);
   }
 
@@ -279,10 +311,15 @@ class ZxMetaDb {
     final r = _normalize(spec, row);
     final t = _wtree(spec);
     final k = keyOf(spec, r);
-    if (!replace && t.get(k) != null) {
+    final old = t.get(k);
+    if (!replace && old != null) {
       throw ZxDbException(
           'UNIQUE constraint failed: ${spec.name} primary key',
           ZxDbError.constraint);
+    }
+    if (identical(spec, ZxMetaSchema.fingerprints)) {
+      if (old != null) _fpUnlist(decodeRow(spec, old));
+      _fpList(r);
     }
     t.put(k, encodeRecord(r));
     _touched(spec, r[0] as Uint8List);
@@ -291,6 +328,10 @@ class ZxMetaDb {
   /// Deletes the row with key [key]; true when it existed.
   bool delete(MetaTableSpec spec, List<Object?> key) {
     final t = _wtree(spec);
+    if (identical(spec, ZxMetaSchema.fingerprints)) {
+      final old = t.get(encodeKey(key));
+      if (old != null) _fpUnlist(decodeRow(spec, old));
+    }
     final ok = t.delete(encodeKey(key));
     if (ok && key.isNotEmpty && key[0] is Uint8List) {
       _touched(spec, key[0] as Uint8List);
@@ -302,6 +343,11 @@ class ZxMetaDb {
   int deletePrefix(MetaTableSpec spec, List<Object?> prefix) {
     final t = _wtree(spec);
     final from = encodeKey(prefix);
+    if (identical(spec, ZxMetaSchema.fingerprints)) {
+      for (final row in scan(spec, prefix).toList()) {
+        _fpUnlist(row);
+      }
+    }
     final n = t.deleteRange(from: from, to: prefixEnd(from));
     if (n > 0 && prefix.isNotEmpty && prefix[0] is Uint8List) {
       _touched(spec, prefix[0] as Uint8List);
@@ -314,6 +360,28 @@ class ZxMetaDb {
     for (final spec in ZxMetaSchema.all) {
       deletePrefix(spec, [sha256]);
     }
+  }
+
+  // zx_fp_lookup upkeep: a fingerprint row (sha256, algorithm, value...)
+  // listed or unlisted under its value. A row without a value is not
+  // listed.
+  void _fpList(List<Object?> row) {
+    final v = row[ZxMetaSchema.fValue];
+    if (v == null) return;
+    final t = _txn.tree(ZxMetaSchema.fpLookupTree) ??
+        _txn.createTree(ZxMetaSchema.fpLookupTree);
+    t.put(
+        ZxMetaSchema.fpLookupKey(row[ZxMetaSchema.fAlgorithm] as String, v,
+            row[ZxMetaSchema.fSha256] as Uint8List),
+        Uint8List(0));
+  }
+
+  void _fpUnlist(List<Object?> row) {
+    final v = row[ZxMetaSchema.fValue];
+    final t = _txn.tree(ZxMetaSchema.fpLookupTree);
+    if (v == null || t == null) return;
+    t.delete(ZxMetaSchema.fpLookupKey(row[ZxMetaSchema.fAlgorithm] as String,
+        v, row[ZxMetaSchema.fSha256] as Uint8List));
   }
 
   void _touched(MetaTableSpec spec, Uint8List sha) {

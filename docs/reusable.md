@@ -35,6 +35,14 @@ writing a new feature.
 | `ZxWebFs` and its `File`/`RandomAccessFile`/`Directory` | `lib/src/host/web_fs.dart` | Synchronous dart:io-shaped files in memory for code compiled to the web, with a change list (64 KiB chunks, deletions, renames by id) for the host to persist. Anything else in zx that writes files (an archive update in the web app) can run on it. |
 | `ZxTextIndex`, `ZxDb.textIndex` | `lib/src/db/text_index.dart` | BM25 full-text search over any keyed documents with named, weighted fields, kept in the caller's transaction. Use it instead of a scan with LIKE for search boxes (XPRS: the media archive, the Nostr relay store). |
 
+## Content index (zx index, zx search)
+
+| Code | Where | Reuse it for |
+|---|---|---|
+| `ZxExtractor`, `ZxContentIndexer.run` | `lib/src/db/index/content_index.dart` | Any fact computed from a file's bytes (text, image fingerprints, EXIF, tags): an extractor reads the bytes in pieces and returns metadata rows; the indexer finds what is not indexed yet, reads each content once in block order, commits in batches and resumes. Add the extractor to `zxExtractors`. |
+| `ZxContentIndexer.contentGeneration` | same | The last generation that wrote files, not counting database commits: what "up to date" means for anything derived from the files. |
+| `ZxMetaSchema.lookupFingerprint` | `lib/src/db/meta/meta_store.dart` | The contents with a given fingerprint value (`zx_fp_lookup`, kept by every write of `zx_fingerprints`). |
+
 ## zxdb full-text search
 
 | Code | Where | Reuse it for |

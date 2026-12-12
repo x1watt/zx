@@ -214,6 +214,10 @@ zx sql notes.zx                           # interactive shell, like sqlite3
 zx a -msign=@admin.nsec book.zx chapters/ # sealed: the key is the admin
 zx seal -full book.zx                     # who signed what; was it changed?
 
+# Finding files by content
+zx index photos.zx                        # SHA-1 of every file, for search
+zx search photos.zx cat.jpg               # is this file in the archive?
+
 # The README of an archive
 zx readme project.zx                      # the README.md at its top
 zx readme -check -all project.zx          # images and links stay inside

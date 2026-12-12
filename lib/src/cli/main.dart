@@ -31,6 +31,8 @@ import 'wildcard.dart';
 import 'extracting_file_path.dart';
 import 'prop_id_utils.dart';
 import 'readme_command.dart';
+import 'index_command.dart';
+import 'search_command.dart';
 import 'seal_command.dart';
 import 'mount_command.dart';
 import 'parts_command.dart';
@@ -67,11 +69,15 @@ const String _kHelpString = 'Usage: zx'
     '  e : Extract files from archive (without using directory names)\n'
     '  h : Calculate hash values for files\n'
     '  i : Show information about supported formats\n'
+    '  index : (zx) compute the content index of a .zx archive (SHA-1) for\n'
+    '    zx search: zx index <archive> [-mindex=sha1]; zx index -help\n'
     '  l : List contents of archive\n'
     '  readme : (zx) show the README of the archive or of a folder in it:\n'
     '    zx readme <archive> [folder]; -check checks that its images and\n'
     '    linked files are in the archive; zx readme -help lists the options\n'
     '  rn : Rename files in archive\n'
+    '  search : (zx) find files in .zx archives by content: zx search\n'
+    '    <archive>... <file>, -sha256=, -sha1=, -like=; zx search -help\n'
     '  mount, umount, mounts : (zx) mount an archive as a virtual drive\n'
     '    (Linux, FUSE), unmount it, list/persist the drives; zx mount -help\n'
     '  seal : (zx) show and check the signed generations of a .zx archive,\n'
@@ -486,6 +492,12 @@ int _main2(List<String> commandStrings, CliIo io) {
   }
   if (commandStrings.first.toLowerCase() == 'seal') {
     return runSealCommand(commandStrings.sublist(1), io);
+  }
+  if (commandStrings.first.toLowerCase() == 'index') {
+    return runIndexCommand(commandStrings.sublist(1), io);
+  }
+  if (commandStrings.first.toLowerCase() == 'search') {
+    return runSearchCommand(commandStrings.sublist(1), io);
   }
 
   final options = ArcCmdLineOptions();

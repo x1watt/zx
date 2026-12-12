@@ -339,6 +339,15 @@ file and a rename), named by arca's rule (the stem, or the full name when
 two files of a folder share a stem). The tests check byte identity on
 fixtures and on this machine's real arca collections (read only).
 
+Fingerprints are also listed by value: tree `zx_fp_lookup`, key
+(algorithm, value, sha256) with an empty value, written and deleted with
+every `zx_fingerprints` row (`ZxMetaDb.put` / `delete` / `deletePrefix`,
+SQL writes included), so `zx search -sha1=` is one prefix scan. The
+content index (`zx index`, docs/plan-find.md) adds trees
+`zx_index_state` (per extractor: version, last generation covered,
+counts) and `zx_index_done` ((extractor, sha256) to the version that read
+it), in `lib/src/db/index/content_index.dart`.
+
 ### 10.4 Full-text index
 
 `meta/fts.dart`: one document per file (SHA-256) from zx_meta (file name,
