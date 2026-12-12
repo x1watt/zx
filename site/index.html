@@ -115,6 +115,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space
       <a href="#overview">Overview</a>
       <a href="#install">Install</a>
       <a href="#cli">Command line</a>
+      <a href="search.html">Find files</a>
       <a href="#formats">Formats</a>
       <a href="#zx">.zx</a>
       <a href="#zcm">Compression</a>
@@ -222,6 +223,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space
     <tr><td><code>sql</code></td><td>SQL on the database of a <code>.zx</code> archive, or an interactive shell</td></tr>
     <tr><td><code>seal</code></td><td>Show, check and sign the seals of a <code>.zx</code> archive</td></tr>
     <tr><td><code>readme</code></td><td>Print or check the README of an archive or of a folder in it</td></tr>
+    <tr><td><code>index</code>, <code>search</code></td><td>Find files in a <code>.zx</code> archive as in a web search: words in names and inside files, a picture by how it looks (<a href="search.html">guide</a>)</td></tr>
   </table></div>
   <div class="tablewrap"><table>
     <tr><th>Switch</th><th>Function</th></tr>
@@ -239,7 +241,11 @@ zx a -v700m -mrr=5% big.rar data/               # RAR5 volumes with a recovery r
 zx a backup.zx ~/docs                           # first generation; later runs store changes only
 zx x backup.zx -mversion=2026-09-01 -oold       # the archive as of a date
 zx x -snest -snld20 firmware.pak -oout          # the root file system inside a firmware image
-zx sql backup.zx "SELECT path, size FROM zx_files ORDER BY size DESC LIMIT 10"</pre>
+zx sql backup.zx "SELECT path, size FROM zx_files ORDER BY size DESC LIMIT 10"
+zx index docs.zx                                # once: words inside files, pictures
+zx search docs.zx "digital voice" NOT draft     # then search as on the web
+zx search photos.zx holiday.jpg                 # the same picture, even cropped (-mindex=image:good)</pre>
+  <p>Finding files, with examples and what they print: <a href="search.html">Find files in an archive</a>.</p>
   <p class="note">Every switch: <a href="https://github.com/x1watt/zx/blob/main/docs/cli.md">docs/cli.md</a>.</p>
 </section>
 

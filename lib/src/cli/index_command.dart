@@ -9,38 +9,61 @@ import '../db/index/content_index.dart';
 import '../db/system/archive_view.dart';
 import '../db/zxdb.dart';
 import '../host/io.dart';
+import 'cli_hints.dart';
 import 'globals.dart';
 import 'std_stream.dart';
 
 const String zxIndexUsage = '''
-Usage: zx index [OPTIONS] ARCHIVE
-Computes the content index of a .zx archive into its database, so that
-zx search finds files by it. Only what is missing is read: content
-already indexed is never read again, and an interrupted run keeps what it
-saved. The data of the archive is not rewritten; each batch is a small
-generation. Nothing is indexed unless asked: the index makes the archive
-larger. A multi-volume archive has no database and no index.
-OPTIONS:
-   -mindex=LIST   what to index, comma separated (default all: sha1,
-                  text, image):
-                    sha1   the SHA-1 of every file
-                    text   the words of text files (UTF-8/16, Latin-1,
-                           HTML, XML; the first MiB), to search words
-                    image  how pictures look (JPEG, PNG, GIF, BMP), to
-                           find a picture at any size or format, turned
-                           by 90 degrees or mirrored (32 bytes a picture)
-                    image:good  also cropped (up to about a quarter cut
-                           away), in a frame or a screenshot, turned at
-                           any angle (about 2 KB a picture)
-                    image:best  also with text on top or inside a collage
-                           (about 7 KB a picture, slower to index and to
-                           search; asks first, see -y)
-                    image:normal  only the first: drops good and best
-   -mreindex      index again from nothing
-   -y             index image:best without asking
-   -mstatus       show what is indexed, read nothing
-   -p{Password}   password of an encrypted archive
-   -bso0          no progress or summary
+zx index: prepare a .zx archive for zx search
+
+Usage: zx index ARCHIVE [-mindex=WHAT] [-mstatus] [-y]
+
+zx index reads the files of the archive once and keeps what it learns
+inside the archive, so that zx search can find words inside files and
+pictures by how they look. Files already indexed are never read again,
+and once an archive has an index, files added later (zx a, zx u) are
+indexed by themselves. The archive grows a little; its files are not
+rewritten. Without an index, zx search finds file names and exact copies
+only.
+
+What to index: -mindex=WHAT (several: separate them with commas)
+  (nothing)       text, image and sha1: what most people want
+  text            words inside text files (txt, md, html, xml, source
+                  code...), so zx search docs.zx antenna looks inside
+  image           pictures (JPEG, PNG, GIF, BMP) by how they look: found
+                  at any size or format, turned 90 degrees or mirrored.
+                  32 bytes a picture
+  image:good      also cropped, in a frame, a screenshot of it, turned
+                  at any angle. About 2 KB a picture
+  image:best      also with text or a logo on top, or inside a collage.
+                  About 7 KB a picture and slower: it says the cost and
+                  asks before it starts (-y answers yes)
+  image:normal    back to plain image: removes good and best
+  sha1            the SHA-1 of every file, for zx search -sha1=HEX
+  The words "words", "pictures", "good" and "best" work too.
+
+Examples:
+  zx index docs.zx                          words, pictures and SHA-1
+  zx index docs.zx -mindex=text             words only
+  zx index photos.zx -mindex=image:good     pictures, also cropped or framed
+  zx index photos.zx -mindex=text,image:good    words and good pictures
+  zx index photos.zx -mindex=image:best -y  the most, without asking
+  zx index photos.zx -mindex=image:normal   remove good and best again
+  zx index photos.zx -mstatus               what is indexed, up to date?
+  zx a -mindex photos.zx new/               add files and index them at once
+  zx a -mindex=image:good photos.zx new/    the same, with good pictures
+
+Then search, for example:
+  zx search docs.zx antenna                 (see zx search -help)
+
+Switches:
+  -mindex=WHAT    what to index (above); also written -index=WHAT
+  -mstatus        show what is indexed and stop (reads nothing)
+  -mreindex       forget the index and make it again from nothing
+  -y              yes: do not ask before image:best
+  -p{Password}    the password of an encrypted archive: -pSecret
+  -bso0           quiet: no progress and no summary
+A multi-volume archive (.zx.001...) can not be indexed.
 ''';
 
 String _size(int b) {
@@ -53,6 +76,16 @@ String _size(int b) {
   }
   return i == 0 ? '$b B' : '${v.toStringAsFixed(v < 10 ? 1 : 0)} ${u[i]}';
 }
+
+/// The switches, as typed, for suggestions.
+const List<String> _known = [
+  '-mindex=',
+  '-mstatus',
+  '-mreindex',
+  '-y',
+  '-bso0',
+  '-help',
+];
 
 String _duration(double s) => s < 1
     ? 'under a second'
@@ -84,32 +117,40 @@ int runIndexCommand(List<String> args, CliIo io) {
         continue;
       }
       switch (o) {
-        case 'mindex':
+        case 'mindex' || 'index' || '-index' || '-mindex':
+          if (eq < 0 || v.trim().isEmpty) {
+            err('-mindex needs to say what to index, for example '
+                '-mindex=text or -mindex=image:good\n'
+                '(nothing at all indexes text, image and sha1)\n');
+            return 1;
+          }
           list = v;
-        case 'mreindex':
+        case 'mreindex' || 'reindex' || '-reindex':
           reindex = true;
-        case 'mstatus':
+        case 'mstatus' || 'status' || '-status':
           showStatus = true;
         case 'bso0':
           quiet = true;
-        case 'y':
+        case 'y' || 'yes' || '-yes':
           yes = true;
-        case 'h' || 'help' || '-help':
+        case 'h' || 'help' || '-help' || '?':
           out(zxIndexUsage);
           return 0;
         default:
-          err('Unknown option: $a\n$zxIndexUsage');
+          err(unknownOptionMessage(a, _known, 'zx index -help'));
           return 1;
       }
     } else if (archive == null) {
       archive = a;
     } else {
-      err('Only one archive: $a\n');
+      err('One archive at a time: $a\n'
+          'Index each one: zx index $archive ... then zx index $a ...\n');
       return 1;
     }
   }
   if (archive == null) {
-    err(zxIndexUsage);
+    err('Which archive? For example: zx index docs.zx\n'
+        'All switches and examples: zx index -help\n');
     return 1;
   }
 
@@ -117,7 +158,8 @@ int runIndexCommand(List<String> args, CliIo io) {
   try {
     ids = ZxContentIndexer.parseIds(list);
   } on ArgumentError catch (e) {
-    err('Error: ${e.message}\n');
+    err('Error: ${e.message}\n'
+        'For example: -mindex=text, -mindex=image:good, -mindex=text,image\n');
     return 1;
   }
 
@@ -134,7 +176,9 @@ int runIndexCommand(List<String> args, CliIo io) {
   try {
     view = ZxArchiveView.open(path, password: password);
     if (view == null) {
-      err('Error: $archive is not a .zx archive\n');
+      err('Error: $archive is not a .zx archive\n'
+          'zx index works on .zx archives. To make one from a folder: '
+          'zx a -mindex docs.zx docs/\n');
       return 1;
     }
     if (view.reader.volumes.multi) {
@@ -225,6 +269,10 @@ int runIndexCommand(List<String> args, CliIo io) {
           'read in ${secs.toStringAsFixed(1)} s'
           '${r.known > 0 ? ', ${r.known} already indexed' : ''}'
           '${r.failed > 0 ? ', ${r.failed} failed' : ''}\n');
+      if (io.stdoutIsTerminal) {
+        out('Search it: zx search $archive WORDS, or zx search $archive '
+            'FILE to find a file (zx search -help)\n');
+      }
     }
     return r.failed > 0 ? 2 : 0;
   } on ZxDbException catch (e) {

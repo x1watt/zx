@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find files in an archive: zx search</title>
+<meta name="description" content="How to find files inside a .zx archive with zx index and zx search: words in file names and inside files, phrases, OR, NOT, and pictures found by how they look, even cropped or edited.">
+<meta property="og:title" content="Find files in an archive: zx search">
+<meta property="og:description" content="Versioned, searchable and verifiable archives with an embedded database, in pure Dart.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="canonical" href="https://x1watt.github.io/zx/search.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://x1watt.github.io/zx/search.html">
+<meta property="og:image" content="https://x1watt.github.io/zx/logo-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="The zx logo: a database marked ZX held in a clamp">
+<meta name="twitter:card" content="summary">
+<style>
+:root {
+  --bg: #ffffff;
+  --bg-soft: #f5f6f8;
+  --fg: #1a1d23;
+  --fg-dim: #545b68;
+  --line: #dfe2e8;
+  --accent: #2448c8;
+  --code-bg: #f5f6f8;
+  --code-fg: #1a1d23;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318;
+    --bg-soft: #181b22;
+    --fg: #e4e7ee;
+    --fg-dim: #9aa2b2;
+    --line: #2a2f3a;
+    --accent: #8aa6ff;
+    --code-bg: #181b22;
+    --code-fg: #e4e7ee;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111318; --bg-soft: #181b22; --fg: #e4e7ee; --fg-dim: #9aa2b2;
+  --line: #2a2f3a; --accent: #8aa6ff; --code-bg: #181b22; --code-fg: #e4e7ee;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+a { color: var(--accent); }
+code, pre { font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace; font-size: 0.92em; }
+p code, li code, td code { background: var(--bg-soft); padding: 1px 4px; border-radius: 3px; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+header.top { border-bottom: 1px solid var(--line); }
+header.top .wrap { display: flex; align-items: center; gap: 16px; height: 52px; }
+.logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--fg); text-decoration: none; }
+.logo img { width: 26px; height: 26px; }
+header nav { display: flex; gap: 14px; margin-left: auto; flex-wrap: wrap; font-size: 14px; }
+header nav a { color: var(--fg-dim); text-decoration: none; }
+header nav a:hover { color: var(--fg); }
+.theme-btn { border: 1px solid var(--line); background: var(--bg); color: var(--fg-dim); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 13px; }
+.intro { padding: 40px 0 8px; }
+.intro .head { display: flex; gap: 20px; align-items: center; }
+.intro img { width: 96px; height: 96px; flex: none; }
+.intro h1 { font-size: 30px; margin: 0; letter-spacing: -0.01em; }
+.intro .tagline { margin: 2px 0 0; color: var(--fg-dim); }
+.intro .lead { margin: 20px 0 0; font-size: 17px; }
+.meta { font-size: 14px; color: var(--fg-dim); margin: 18px 0 0; }
+.meta a { margin-right: 14px; }
+section { padding: 28px 0 8px; }
+h2 { font-size: 21px; margin: 0 0 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 22px 0 6px; }
+p { margin: 0 0 12px; }
+ul { margin: 0 0 12px; padding-left: 22px; }
+li { margin: 4px 0; }
+.note { font-size: 14px; color: var(--fg-dim); }
+pre {
+  background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--line);
+  border-radius: 4px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; margin: 0 0 14px;
+}
+.tablewrap { overflow-x: auto; margin: 0 0 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; border-bottom: 2px solid var(--line); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+dl { margin: 0 0 12px; }
+dt { font-weight: 600; margin-top: 10px; }
+dd { margin: 2px 0 0 0; }
+.downloads { border: 1px solid var(--line); border-radius: 4px; margin: 0 0 12px; }
+.dlrow { display: grid; grid-template-columns: 28px 110px 1fr; gap: 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.dlrow:last-child { border-bottom: none; }
+svg.os { width: 24px; height: 24px; fill: currentColor; }
+.osname { font-weight: 600; }
+.links { line-height: 1.9; }
+.links .file { color: var(--fg-dim); font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace; font-size: 13px; margin-left: 6px; }
+@media (max-width: 520px) { .dlrow { grid-template-columns: 28px 1fr; } .dlrow .links { grid-column: 1 / -1; } }
+footer { border-top: 1px solid var(--line); margin-top: 32px; padding: 20px 0 40px; color: var(--fg-dim); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+@media (max-width: 720px) {
+  header nav { display: none; }
+  .theme-btn { margin-left: auto; }
+  .intro img { width: 64px; height: 64px; }
+}
+pre .c { color: var(--fg-dim); }
+pre .p { color: var(--accent); font-weight: 600; }
+.steps { counter-reset: s; list-style: none; padding-left: 0; }
+.steps li { counter-increment: s; margin: 10px 0 14px; padding-left: 36px; position: relative; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--bg); font-weight: 700; font-size: 14px; text-align: center; line-height: 24px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="logo-512.png" width="26" height="26" alt="">zx</a>
+    <nav>
+      <a href="#start">Start</a>
+      <a href="#words">Words</a>
+      <a href="#files">A file or picture</a>
+      <a href="#examples">Examples</a>
+      <a href="#match">Results</a>
+      <a href="#index">What to index</a>
+      <a href="#switches">Switches</a>
+      <a href="./">zx home</a>
+    </nav>
+    <button class="theme-btn" id="themeBtn" type="button" aria-label="Toggle dark mode">Theme</button>
+  </div>
+</header>
+
+<main class="wrap">
+<div class="intro">
+  <h1>Find files in an archive</h1>
+  <p class="lead"><code>zx search</code> finds files inside <code>.zx</code> archives the way a
+  web search does: type the archive, then what you are looking for. It looks for words
+  in file names and inside the files, and for a picture by how it looks, even resized,
+  turned, cropped or with text on top.</p>
+</div>
+
+<section id="start">
+  <h2>Start in two steps</h2>
+  <ol class="steps">
+    <li><strong>Index the archive, once.</strong> zx reads every file one time and keeps
+    what it learns inside the archive. Files you add later are indexed by themselves.
+<pre>zx index docs.zx</pre></li>
+    <li><strong>Search, as often as you like.</strong>
+<pre>zx search docs.zx antenna</pre></li>
+  </ol>
+  <p>Without the first step, <code>zx search</code> still finds file names and exact copies
+  of a file, and tells you what to type to search inside the files.</p>
+</section>
+
+<section id="words">
+  <h2>Typing words</h2>
+  <p>Put the archive first, then the words, as you would in a web search:</p>
+  <div class="tablewrap"><table>
+    <tr><th>You type</th><th>It finds</th></tr>
+    <tr><td><code>antenna</code></td><td>files with this word</td></tr>
+    <tr><td><code>radio antenna</code></td><td>files with both words, in any order, anywhere</td></tr>
+    <tr><td><code>"digital voice"</code></td><td>these words together, in this order</td></tr>
+    <tr><td><code>dipole OR yagi</code></td><td>files with either word</td></tr>
+    <tr><td><code>radio NOT antenna</code></td><td>files with radio, but not antenna</td></tr>
+    <tr><td><code>report*</code></td><td>words that start with report: report, reports, reporting</td></tr>
+    <tr><td><code>"radio log" 2026</code></td><td>the phrase and the word</td></tr>
+  </table></div>
+  <p>Big or small letters and accents do not matter: <code>informacao</code> finds
+  <code>informação</code>. File names count too: <code>antenna</code> finds
+  <code>antenna-notes.txt</code> even when the word is not inside it. Text files are read:
+  txt, md, html, xml, source code and the like (PDF and office files come later).</p>
+</section>
+
+<section id="files">
+  <h2>Looking for a file or a picture</h2>
+  <p>Put a file instead of words, and zx finds it in the archive: its exact copies, the
+  same picture at another size or format, and files with similar bytes.</p>
+<pre>zx search photos.zx holiday.jpg             <span class="c"># the same picture, even resized or turned</span>
+zx search backup.zx contract.pdf            <span class="c"># is this file already in the backup?</span></pre>
+  <p>To also find a picture <strong>cropped, in a frame, in a screenshot or turned at any
+  angle</strong>, index the pictures at the level <code>good</code>; for a picture
+  <strong>with text on top or inside a collage</strong>, the level <code>best</code>:</p>
+<pre>zx index photos.zx -mindex=image:good       <span class="c"># about 2 KB a picture</span>
+zx index photos.zx -mindex=image:best       <span class="c"># about 7 KB a picture; asks first</span></pre>
+</section>
+
+<section id="examples">
+  <h2>Examples, with what they print</h2>
+  <p>A small archive, <code>trip.zx</code>, with photos and two notes:</p>
+<pre><span class="p">$</span> zx index trip.zx
+Indexed sha1, text, image: 8 files, 95 KiB read in 0.3 s
+
+<span class="p">$</span> zx search trip.zx antenna
+Match Size  Gen  Path
+text   127    1  Trip/notes/packing-list.txt
+
+<span class="p">$</span> zx search trip.zx radio
+Match Size  Gen  Path
+name   201    1  Trip/notes/radio-log.md
+text    68    1  Trip/README.md
+text   127    1  Trip/notes/packing-list.txt
+
+<span class="p">$</span> zx search trip.zx radio NOT antenna
+Match Size  Gen  Path
+name   201    1  Trip/notes/radio-log.md
+text    68    1  Trip/README.md
+
+<span class="p">$</span> zx search trip.zx &quot;digital voice&quot;
+Match Size  Gen  Path
+text   201    1  Trip/notes/radio-log.md
+
+<span class="p">$</span> zx search trip.zx dipole OR camera
+Match Size  Gen  Path
+text   127    1  Trip/notes/packing-list.txt
+text   201    1  Trip/notes/radio-log.md
+
+<span class="p">$</span> zx search trip.zx pack*
+Match Size  Gen  Path
+name   127    1  Trip/notes/packing-list.txt
+
+<span class="p">$</span> zx search trip.zx photo_from_my_phone.jpg
+Match              Size  Gen  Path
+image 6           40388    1  Trip/photos/IMG_2041.jpg
+image 10           7361    1  Trip/photos/thumbs/IMG_2041_small.png
+image turned 14   12780    1  Trip/photos/IMG_2041_portrait.gif
+image mirrored 20 11350    1  Trip/photos/thumbs/mirror_print.bmp</pre>
+  <p>More to try:</p>
+<pre>zx search docs.zx radio antenna             <span class="c"># both words</span>
+zx search 2025.zx 2026.zx antenna           <span class="c"># several archives at once</span>
+zx search docs.zx antenna -n=5              <span class="c"># at most 5 files of each kind</span>
+zx search docs.zx antenna -mversion=3       <span class="c"># the archive as it was at version 3</span>
+zx search docs.zx antenna -mversion=2026-09-01 <span class="c"># ... or on a date</span>
+zx search photos.zx cat.jpg -json           <span class="c"># one JSON object per line, for scripts</span>
+zx search docs.zx -like=report.pdf          <span class="c"># files with bytes similar to report.pdf</span>
+zx search backup.zx contract.pdf &amp;&amp; echo saved <span class="c"># the exit code says if it was found</span></pre>
+  <p>In the zx app, type in the box above the files and press Enter to search the whole
+  archive; the picture button next to it finds a file from your disk.</p>
+</section>
+
+<section id="match">
+  <h2>What the results say</h2>
+  <p>The <strong>Match</strong> column says how each file was found:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Match</th><th>Meaning</th></tr>
+    <tr><td><code>name</code></td><td>the file name has the words</td></tr>
+    <tr><td><code>text</code></td><td>the words are inside the file</td></tr>
+    <tr><td><code>sha256</code>, <code>sha1</code></td><td>the same file, byte for byte</td></tr>
+    <tr><td><code>image 12</code></td><td>the same picture: 12 of 256 bits differ (up to 31 is the same picture)</td></tr>
+    <tr><td><code>image turned</code>, <code>image mirrored</code></td><td>the same picture, turned by 90 or 180 degrees, or mirrored</td></tr>
+    <tr><td><code>image points 40</code></td><td>the picture cropped, framed or edited: 40 points agree (with <code>image:good</code> or <code>image:best</code>)</td></tr>
+    <tr><td><code>tlsh 35</code></td><td>not the same file, but similar bytes: the lower, the closer</td></tr>
+  </table></div>
+  <p>When the search could have found more, it says what to type:</p>
+<pre><span class="p">$</span> zx search notes.zx antenna
+Note: only file names were searched in notes.zx. To search inside the files too, index it once: zx index notes.zx
+Nothing found.</pre>
+</section>
+
+<section id="index">
+  <h2>Choosing what to index</h2>
+  <p><code>zx index ARCHIVE</code> alone indexes the words, the pictures and the SHA-1 of
+  every file: what most people want. To choose, add <code>-mindex=</code> with one or
+  more of these words, separated by commas:</p>
+  <div class="tablewrap"><table>
+    <tr><th><code>-mindex=</code></th><th>What it adds</th><th>Cost</th></tr>
+    <tr><td><code>text</code> (or <code>words</code>)</td><td>words inside text files</td><td>about half the compressed text</td></tr>
+    <tr><td><code>image</code> (or <code>pictures</code>)</td><td>pictures (JPEG, PNG, GIF, BMP) by how they look: any size or format, lighter or darker, turned 90 degrees or mirrored</td><td>65 bytes a picture</td></tr>
+    <tr><td><code>image:good</code> (or <code>good</code>)</td><td>also cropped (a quarter, often half cut away), in a frame or a screenshot, turned at any angle</td><td>about 2 KB a picture</td></tr>
+    <tr><td><code>image:best</code> (or <code>best</code>)</td><td>also with text or a logo on top, or inside a collage</td><td>about 7 KB a picture, slower; asks first</td></tr>
+    <tr><td><code>image:normal</code></td><td>back to plain <code>image</code>: removes good and best</td><td>frees their space at the next compaction</td></tr>
+    <tr><td><code>sha1</code></td><td>the SHA-1 of every file, for <code>zx search -sha1=</code></td><td>20 bytes a file</td></tr>
+  </table></div>
+<pre>zx index docs.zx                            <span class="c"># words, pictures, SHA-1</span>
+zx index docs.zx -mindex=text               <span class="c"># words only</span>
+zx index photos.zx -mindex=image:good       <span class="c"># pictures, also cropped or framed</span>
+zx index photos.zx -mindex=text,image:good  <span class="c"># words and good pictures</span>
+zx index photos.zx -mindex=image:best       <span class="c"># says the cost, then asks: Go on? (y/N)</span>
+zx index photos.zx -mindex=image:best -y    <span class="c"># without asking (scripts need -y)</span>
+zx index photos.zx -mindex=image:normal     <span class="c"># remove good and best again</span>
+zx index photos.zx -mstatus                 <span class="c"># what is indexed, and is it up to date?</span>
+zx a -mindex docs.zx docs/                  <span class="c"># make an archive and index it at once</span>
+zx a -mindex=image:good photos.zx new/      <span class="c"># add files, index them with good pictures</span></pre>
+  <p>How well the picture levels find, measured on 20 photos and 380 changed copies of
+  them (out of 20; no unrelated photo was ever matched):</p>
+  <div class="tablewrap"><table>
+    <tr><th></th><th>image</th><th>image:good</th><th>image:best</th></tr>
+    <tr><td>resized, other format, turned 90 degrees, mirrored</td><td class="num">yes</td><td class="num">yes</td><td class="num">yes</td></tr>
+    <tr><td>a quarter / half cut away</td><td class="num">0 / 0</td><td class="num">19 / 18</td><td class="num">20 / 19</td></tr>
+    <tr><td>in a frame, a screenshot</td><td class="num">0</td><td class="num">18 to 20</td><td class="num">19 to 20</td></tr>
+    <tr><td>turned 15 / 45 degrees</td><td class="num">0 / 0</td><td class="num">18 / 16</td><td class="num">19 / 19</td></tr>
+    <tr><td>text on top</td><td class="num">0</td><td class="num">4</td><td class="num">17</td></tr>
+    <tr><td>inside a collage (40% / 25% of its side)</td><td class="num">0 / 0</td><td class="num">0 / 0</td><td class="num">16 / 11</td></tr>
+  </table></div>
+</section>
+
+<section id="switches">
+  <h2>Switches</h2>
+  <h3>zx search</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Switch</th><th>What it does</th></tr>
+    <tr><td><code>-n=5</code></td><td>show at most 5 files of each kind (default 20)</td></tr>
+    <tr><td><code>-json</code></td><td>one JSON object per line instead of a table</td></tr>
+    <tr><td><code>-mversion=3</code>, <code>-mversion=2026-09-01</code></td><td>search the archive as it was at a version or on a date</td></tr>
+    <tr><td><code>-like=report.pdf</code></td><td>files with bytes similar to report.pdf</td></tr>
+    <tr><td><code>-sha256=HEX</code>, <code>-sha1=HEX</code></td><td>the file with this hash</td></tr>
+    <tr><td><code>-file=old.zx</code></td><td>look for a file whose name ends with .zx</td></tr>
+    <tr><td><code>-pSecret</code></td><td>the password of an encrypted archive</td></tr>
+  </table></div>
+  <h3>zx index</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Switch</th><th>What it does</th></tr>
+    <tr><td><code>-mindex=WHAT</code> (or <code>-index=</code>)</td><td>what to index, above</td></tr>
+    <tr><td><code>-mstatus</code></td><td>show what is indexed and stop</td></tr>
+    <tr><td><code>-mreindex</code></td><td>forget the index and make it again</td></tr>
+    <tr><td><code>-y</code></td><td>do not ask before <code>image:best</code></td></tr>
+  </table></div>
+  <p>A switch zx does not know gets a suggestion, so typos are easy to fix:</p>
+<pre><span class="p">$</span> zx index docs.zx -minedx=text
+Unknown option: -minedx=text
+Did you mean -mindex=text ?
+See the switches and examples: zx index -help</pre>
+  <p><code>zx search -help</code> and <code>zx index -help</code> print this guide in the
+  terminal. Every detail: <a href="https://github.com/x1watt/zx/blob/main/docs/cli.md#finding-files-zx-index-and-zx-search">docs/cli.md</a>.</p>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>zx 0.5.0 &middot; BSD 3-clause &middot; Copyright (c) 2026 Max Brito</span>
+    <span><a href="https://github.com/x1watt/zx">Source</a> &middot; <a href="https://github.com/x1watt/zx/blob/main/docs/performance.md">Measurements</a> &middot; <a href="https://github.com/x1watt/zx/blob/main/docs/zxdb-sql.md">SQL reference</a> &middot; <a href="https://github.com/x1watt/zx/blob/main/CHANGELOG.md">Changes</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var btn = document.getElementById('themeBtn');
+  var root = document.documentElement;
+  try {
+    var saved = localStorage.getItem('zx-theme');
+    if (saved) root.setAttribute('data-theme', saved);
+  } catch (e) {}
+  btn.addEventListener('click', function () {
+    var dark = root.getAttribute('data-theme') === 'dark' ||
+      (!root.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    var next = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('zx-theme', next); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

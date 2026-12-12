@@ -195,6 +195,12 @@ ZxSearchResult zxSearchArchive(ZxArchiveView view, String path, ZxSearchQuery q,
     }
     // the feature points, of the highest level the archive has
     final picture = q.picture;
+    if (picture != null &&
+        snap != null &&
+        status['image'] != null &&
+        ZxImageLevel.values.every((l) => status[l.id] == null)) {
+      notes.add(ZxSearchNote.noImagePoints);
+    }
     if (picture != null && snap != null) {
       for (final level in ZxImageLevel.values.reversed) {
         if (status[level.id] == null) continue;

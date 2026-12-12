@@ -372,74 +372,204 @@ role is handed over in two steps: the new admin prints its acceptance
 compaction (`-mcompact`) needs the admin key, as it seals the rewritten
 archive again. Volume sets can not be sealed.
 
-### Finding files by content: `zx index` and `zx search`
+### Finding files: `zx index` and `zx search`
 
-`zx search` finds files in .zx archives by what they are, not by their
-names (plan and later phases: docs/plan-find.md). Every archive can be
-searched by SHA-256 and by similar bytes (TLSH), which are in its Index.
-More needs the archive's **content index**, which is never made unless
-asked, because it makes the archive larger: `zx index` computes it, now
-the SHA-1 of every file (`sha1`), the words of text files with their
-positions (`text`) and how pictures look (`image`), into the archive's
-database. It reads only the
-content not indexed yet (a content stored twice is read once, and a
-second run reads only what later updates added), commits a batch at a
-time (an interrupted run keeps its batches), and rewrites no data: each
-batch is a small database generation. A multi-volume archive has no
-database, so `zx index` refuses it with a warning and `zx search` finds
-files in it by SHA-256 and TLSH only.
+`zx search` finds files inside .zx archives the way a web search does:
+type the archive, then what you are looking for. It looks for words in
+file names and inside files, and for a picture by how it looks.
+
+#### In two steps
+
+1. **Index the archive, once.** zx reads every file one time and keeps
+   what it learns inside the archive. Later additions (`zx a`, `zx u`)
+   are indexed by themselves.
+
+   ```sh
+   zx index docs.zx
+   ```
+
+2. **Search, as often as you like.**
+
+   ```sh
+   zx search docs.zx antenna
+   ```
+
+Without step 1, `zx search` still finds file names and exact copies of
+a file, and says what to type to search inside the files.
+
+#### Typing what you look for
+
+Put the archive first, then the words, as in a web search:
+
+| You type | It finds |
+|---|---|
+| `antenna` | files with this word |
+| `radio antenna` | files with both words, in any order, anywhere |
+| `"digital voice"` | these words together, in this order |
+| `dipole OR yagi` | files with either word |
+| `radio NOT antenna` | files with radio, but not antenna |
+| `report*` | words that start with report: report, reports, reporting |
+| `"radio log" 2026` | the phrase and the word |
+
+Big or small letters and accents do not matter: `informacao` finds
+`informação`, `ZX` finds `zx`. A file name counts too: `antenna` finds
+`antenna-notes.txt` even when the word is not inside it.
+
+Put a **file** instead of words to find that file in the archive:
 
 ```sh
-zx index photos.zx                       # every index, what is missing (sha1, text, image)
-zx index photos.zx -mindex=sha1          # only this one
-zx index photos.zx -mstatus              # what is indexed, and up to which generation
-zx index photos.zx -mreindex             # again from nothing
-zx index photos.zx -mindex=image:good    # pictures also cropped, framed, turned at any angle
-zx index photos.zx -mindex=image:best    # also with text on top, in a collage (asks first; -y)
-zx index photos.zx -mindex=image:normal  # drops good and best
-zx search photos.zx cat.jpg              # this file: copies, the same picture, similar bytes
-zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
-zx search photos.zx -sha256=9f86d0...
-zx search photos.zx -like=report.pdf     # similar bytes (or -like=T1... a TLSH digest)
-zx search docs.zx radio antenna          # files with both words (names and text)
-zx search docs.zx "digital voice"        # these words, together, in order
-zx search docs.zx radio OR antenna       # either word
-zx search a.zx b.zx cat.jpg -json        # several archives, JSON lines
-zx a -mindex photos.zx new/              # add and index the new files (-mindex=sha1,image: only these)
-zx u photos.zx new/                      # an archive with an index keeps it up to date by itself
-zx search photos.zx cat.jpg -mversion=2026-09-01   # as of a date or generation
+zx search photos.zx holiday.jpg      # the same picture, even resized, turned or in another format
+zx search backup.zx contract.pdf     # is this file in the backup? (exact copy, or similar bytes)
 ```
 
-The `text` index reads text files: UTF-8 (the default), UTF-16 with a
-BOM, Latin-1 when the bytes are not UTF-8, HTML and XML without their
-tags, scripts and styles; the first MiB of each file. Images, audio,
-video, archives and executables (by extension) and files with NUL bytes
-are not read. Words are lowercased with accents folded (`informacao`
-finds the accented word). Words are typed after the archive, as in a web
-search: all of them must be there, `"words in quotes"` must be together
-and in that order, `OR` between two words takes either. They are also
-looked for in the file names, with or without an index; the files whose
-name matches come first, then the best text matches (BM25). It costs: on the zx sources (15 MiB of text in 812 files) the
-index took 3 s and 4.1 MB, about half the compressed archive; positions
-(for phrases) are about two thirds of it. PDF, docx, odt and epub come
-later (docs/plan-find.md).
+#### Examples, with what they print
+
+```text
+$ zx index trip.zx
+Indexed sha1, text, image: 8 files, 95 KiB read in 0.3 s
+
+$ zx search trip.zx antenna
+Match Size  Gen  Path
+text   127    1  Trip/notes/packing-list.txt
+
+$ zx search trip.zx radio
+Match Size  Gen  Path
+name   201    1  Trip/notes/radio-log.md
+text    68    1  Trip/README.md
+text   127    1  Trip/notes/packing-list.txt
+
+$ zx search trip.zx radio NOT antenna
+Match Size  Gen  Path
+name   201    1  Trip/notes/radio-log.md
+text    68    1  Trip/README.md
+
+$ zx search trip.zx "digital voice"
+Match Size  Gen  Path
+text   201    1  Trip/notes/radio-log.md
+
+$ zx search trip.zx photo_from_my_phone.jpg
+Match              Size  Gen  Path
+image 6           40388    1  Trip/photos/IMG_2041.jpg
+image 10           7361    1  Trip/photos/thumbs/IMG_2041_small.png
+image turned 14   12780    1  Trip/photos/IMG_2041_portrait.gif
+image mirrored 20 11350    1  Trip/photos/thumbs/mirror_print.bmp
+```
+
+More to try:
+
+```sh
+zx search docs.zx radio antenna            # both words
+zx search docs.zx dipole OR yagi           # either one
+zx search docs.zx report*                  # report, reports, reporting...
+zx search 2025.zx 2026.zx antenna          # several archives at once
+zx search docs.zx antenna -n=5             # at most 5 files of each kind
+zx search photos.zx cat.jpg -json          # one JSON object per line, for scripts
+zx search docs.zx antenna -mversion=3      # the archive as it was at generation 3
+zx search docs.zx antenna -mversion=2026-09-01   # ... or on a date
+zx search docs.zx -like=report.pdf         # files with bytes similar to report.pdf
+zx search docs.zx -sha256=9f86d081...      # the file with this SHA-256
+```
+
+#### What the Match column says
+
+| Match | Meaning |
+|---|---|
+| `name` | the file name has the words |
+| `text` | the words are inside the file |
+| `sha256`, `sha1` | the same file, byte for byte |
+| `image 12` | the same picture: 12 of 256 bits differ (up to 31 is the same picture) |
+| `image turned 14`, `image mirrored 20` | the same picture, turned by 90 or 180 degrees, or mirrored |
+| `image points 40` | the picture cropped, framed or edited: 40 points agree (needs `image:good` or `image:best`) |
+| `tlsh 35` | not the same file, but similar bytes: the lower, the closer |
+
+The exit code is 0 when something was found, 1 when nothing was, 2 on an
+error, so scripts can test it: `zx search backup.zx contract.pdf && echo
+"already backed up"`.
+
+#### Choosing what to index: `-mindex=`
+
+`zx index ARCHIVE` with nothing else indexes the words, the pictures
+and the SHA-1 of every file: what most people want. To choose, add
+`-mindex=` and one or more of these words, separated by commas:
+
+| `-mindex=` | What it adds | Cost |
+|---|---|---|
+| `text` (or `words`) | words inside text files: txt, md, html, xml, source code, the first MiB of each | about half the compressed text |
+| `image` (or `pictures`) | pictures (JPEG, PNG, GIF, BMP) by how they look: found at any size or format, lighter or darker, turned 90 degrees or mirrored | 65 bytes a picture |
+| `image:good` (or `good`) | also a picture cropped (a quarter, often a half cut away), in a frame, in a screenshot, turned at any angle | about 2 KB a picture |
+| `image:best` (or `best`) | also a picture with text or a logo on top, or inside a collage | about 7 KB a picture, slower; asks first |
+| `image:normal` | back to plain `image`: removes good and best | frees their space at the next compaction |
+| `sha1` | the SHA-1 of every file, for `zx search -sha1=` | 20 bytes a file |
+
+```sh
+zx index docs.zx                            # words, pictures, SHA-1
+zx index docs.zx -mindex=text               # words only
+zx index photos.zx -mindex=image:good       # pictures, also cropped or framed
+zx index photos.zx -mindex=text,image:good  # words and good pictures
+zx index photos.zx -mindex=image:best       # says the cost, then asks: Go on? (y/N)
+zx index photos.zx -mindex=image:best -y    # without asking (scripts must add -y)
+zx index photos.zx -mindex=image:normal     # remove good and best again
+zx index photos.zx -mstatus                 # what is indexed, and is it up to date?
+zx index photos.zx -mreindex                # forget it and index again from nothing
+zx a -mindex docs.zx docs/                  # make an archive and index it at once
+zx a -mindex=image:good photos.zx new/      # add files, index them with good pictures
+```
+
+The switches can also be written `-index=`, `--index=`, `-status`,
+`--yes`. A switch zx does not know gets a suggestion:
+
+```text
+$ zx index docs.zx -minedx=text
+Unknown option: -minedx=text
+Did you mean -mindex=text ?
+See the switches and examples: zx index -help
+
+$ zx index docs.zx -mindex=imgae
+Error: unknown index "imgae"; did you mean image ? (choose from: all, sha1, text, image, image:normal, image:good, image:best)
+```
+
+And a search that could have found more says how:
+
+```text
+$ zx search notes.zx antenna
+Note: only file names were searched in notes.zx. To search inside the files too, index it once: zx index notes.zx
+Nothing found.
+```
+
+`zx index -help` and `zx search -help` print all of this, with examples.
+
+#### Details
+
+An index is made only when asked (`zx index`, or `-mindex` on `zx a` and
+`zx u`), because it makes the archive larger. It reads only content not
+indexed yet (a content stored twice is read once), commits a batch at a
+time (an interrupted run keeps what it saved) and rewrites no data: each
+batch is a small database generation. Once an archive has an index,
+every later update adds what it wrote, so it stays up to date without
+the option. A multi-volume archive has no database: `zx index` refuses
+it with a warning, and `zx search` finds files in it by name, SHA-256
+and similar bytes only.
+
+The `text` index reads UTF-8 (the default), UTF-16 with a BOM, Latin-1
+when the bytes are not UTF-8, HTML and XML without their tags, scripts
+and styles; the first MiB of each file. Images, audio, video, archives
+and executables (by extension) and files with NUL bytes are not read.
+The files whose name matches come first, then the best text matches
+(BM25). On the zx sources (15 MiB of text in 812 files) the index took
+3 s and 4.1 MB, about half the compressed archive; positions (for
+phrases) are about two thirds of it. PDF, docx, odt and epub come later
+(docs/plan-find.md).
 
 The `image` index keeps a PDQ hash (Meta's perceptual hash, 256 bits) of
 every JPEG (baseline and progressive), PNG, GIF and BMP, decoded by zx
 itself, only its brightness and at most 512 px a side (a large JPEG is
-read from its DC terms only), turned as its EXIF orientation says. A
-picture given to `zx search` is then found at any size, format or
-compression, lighter or darker, turned by 90 degrees or mirrored: `image
-12` (the bits that differ, of 256; up to 31 is the same picture), `image
-turned`, `image mirrored`. Crops beyond a few percent and pictures inside
-other pictures are not found by it.
-Very plain pictures (one colour, a gradient) are not compared. It costs 65
-bytes a picture; a 12 MP JPEG takes about 90 ms to read (15 ms when
-progressive), a 12 MP PNG 0.7 s.
+read from its DC terms only), turned as its EXIF orientation says. Very
+plain pictures (one colour, a gradient) are not compared. A 12 MP JPEG
+takes about 90 ms to read (15 ms when progressive), a 12 MP PNG 0.7 s.
 
-Two more levels keep **feature points** of each picture (corners and
-the pattern around them, as ORB) and find a picture whose points agree
-on one placement, scale and angle, `image points N` (N points agree):
+`image:good` and `image:best` keep **feature points** of each picture
+(corners and the pattern around them, as ORB) and find a picture whose
+points agree on one placement, scale and angle:
 
 | | `image:good` | `image:best` |
 |---|---|---|
@@ -450,23 +580,12 @@ on one placement, scale and angle, `image points N` (N points agree):
 
 Measured on 20 photos and 380 variants of them; no unrelated photo was
 matched (at most 5 and 7 points agree, against 8 and 10 needed). The
-search uses the highest level the archive has. `image:best` prints its
-cost for the archive (pictures, size, time) and asks before it starts,
-`-y` answers yes (needed without a terminal). `image:normal` drops the
-points of both levels; their space is freed at the next compaction. An
-archive keeps the levels it has up to date at every update.
+search uses the highest level the archive has.
 
 A FILE is an argument that is a file on disk but not a .zx archive
-(`-file=` for a name that is one); any other argument is a word. The answer lists each match (`name`, `text`, `sha256`,
-`sha1`, `image N`, `image points N`, `tlsh N` with the distance or the points), the size, the generation that wrote the content and
-the path; `-n` (20) bounds the similar files and the text matches,
-`-mmaxdist` (100) the TLSH distance. Exit
-code 0 when something was found, 1 when nothing, 2 on an error.
-
-An index is made only when asked (`zx index`, or `-mindex` on `zx a` and
-`zx u`); once an archive has one, every later update adds what it wrote
-to it, so it stays up to date without the option (`zx index -mstatus`
-shows it).
+(`-file=` for a name that is one); any other argument is a word.
+`-n` (20) bounds the files of each kind, `-mmaxdist` (100) the TLSH
+distance of similar files.
 
 From Dart, on an open archive: `ZxArchive.index()`, `indexStatus()` and
 `search(words:, bytes:, file:)`, which gives the hits (path, how each

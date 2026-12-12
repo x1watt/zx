@@ -38,6 +38,10 @@ enum ZxSearchNote {
 
   /// A multi-volume archive: no database, so no index of any kind.
   multiVolume,
+
+  /// A picture was compared whole only: the archive has no feature points
+  /// (image:good or image:best), so crops and edits are not found.
+  noImagePoints,
 }
 
 /// One file found.

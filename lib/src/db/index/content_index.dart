@@ -31,6 +31,7 @@ import '../system/archive_view.dart';
 import '../zxdb.dart';
 import 'content_image.dart';
 import 'content_text.dart';
+import '../../util/edit_distance.dart';
 
 /// Computes facts about one file from its bytes.
 abstract class ZxExtractor {
@@ -197,8 +198,38 @@ class ZxContentIndexer {
   /// a batch at a time: at most [batchFiles] contents or [batchBytes]
   /// bytes read per commit. With [reindex] the extractors start again
   /// from nothing. [onProgress] is called after each content.
-  /// The extractor ids of a `-mindex=` list: empty or 'all' for every
-  /// one; throws an ArgumentError naming an unknown one.
+  /// The words a `-mindex=` list takes, as a person types them.
+  static const List<String> indexWords = [
+    'all',
+    'sha1',
+    'text',
+    'image',
+    'image:normal',
+    'image:good',
+    'image:best',
+  ];
+
+  /// Plain words for the same: words, pictures, good, best...
+  static String _canonical(String s) => switch (s) {
+        'words' || 'word' || 'texts' => 'text',
+        'images' ||
+        'picture' ||
+        'pictures' ||
+        'photo' ||
+        'photos' ||
+        'normal' ||
+        'image-normal' =>
+          s == 'normal' || s == 'image-normal' ? 'image:normal' : 'image',
+        'good' || 'image-good' => 'image:good',
+        'best' || 'image-best' => 'image:best',
+        'sha-1' => 'sha1',
+        _ =>
+          s.replaceFirst(RegExp(r'^(images|pictures?|photos?)[:=]'), 'image:'),
+      };
+
+  /// The extractor ids of a `-mindex=` list: empty or 'all' for the
+  /// default ones; throws an ArgumentError naming an unknown one, and the
+  /// word nearest to it.
   static List<String> parseIds(String? list) {
     if (list == null ||
         list.trim().isEmpty ||
@@ -206,8 +237,22 @@ class ZxContentIndexer {
       return zxDefaultExtractors;
     }
     final ids = <String>[];
-    for (var s in list.split(',')) {
-      s = s.trim().toLowerCase();
+    for (var s in list.split(RegExp(r'[,+ ]+'))) {
+      s = _canonical(s.trim().toLowerCase());
+      if (s.isEmpty) continue;
+      if (!indexWords.contains(s)) {
+        var near = '', nearD = 3;
+        for (final k in indexWords) {
+          final d = editDistance(s, k);
+          if (d < nearD) {
+            nearD = d;
+            near = k;
+          }
+        }
+        throw ArgumentError('unknown index "$s"'
+            '${near.isEmpty ? '' : '; did you mean $near ?'} '
+            '(choose from: ${indexWords.join(', ')})');
+      }
       // image:normal, image:good, image:best (each with the level normal)
       switch (s) {
         case 'image:normal':
@@ -236,8 +281,8 @@ class ZxContentIndexer {
   static List<String> dropsOf(String? list) {
     if (list == null) return const [];
     final out = <String>{};
-    for (final s in list.split(',')) {
-      switch (s.trim().toLowerCase()) {
+    for (final s in list.split(RegExp(r'[,+ ]+'))) {
+      switch (_canonical(s.trim().toLowerCase())) {
         case 'image:normal':
           out.addAll(['image-good', 'image-best']);
         case 'image:good':

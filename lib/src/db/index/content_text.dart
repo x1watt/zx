@@ -23,7 +23,7 @@
 // index).
 //
 // Query language (as the metadata index's, with phrases): words are
-// ANDed (AND may be written); `a OR b`; `-word` excludes; `word*` is a prefix; `"a b c"` is a
+// ANDed (AND may be written); `a OR b`; `-word` or `NOT word` excludes; `word*` is a prefix; `"a b c"` is a
 // phrase (its last word may end with *). Ranked by BM25 (k1 1.2, b 0.75).
 
 import 'dart:convert';
@@ -196,12 +196,13 @@ abstract final class ZxContentText {
   static List<_Clause> _parse(String q) {
     final out = <_Clause>[];
     final re = RegExp(r'(-?)"([^"]*)"(\*?)|(\S+)');
-    var orNext = false;
+    var orNext = false, notNext = false;
     for (final m in re.allMatches(q)) {
       _Atom? atom;
-      var neg = false;
+      var neg = notNext;
+      notNext = false;
       if (m[2] != null) {
-        neg = m[1] == '-';
+        neg = neg || m[1] == '-';
         final raw = m[2]!.trimRight();
         final star = m[3] == '*' || raw.endsWith('*');
         final words = ftsTokenize(raw, maxLength: _maxWord);
@@ -214,6 +215,10 @@ abstract final class ZxContentText {
           continue;
         }
         if (w == 'AND') continue; // words are ANDed anyway
+        if (w == 'NOT') {
+          notNext = true; // NOT word: as -word
+          continue;
+        }
         if (w.startsWith('-') && w.length > 1) {
           neg = true;
           w = w.substring(1);

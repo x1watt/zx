@@ -16,34 +16,87 @@ import '../format/zx/zx_reader.dart' show ZxNeedPasswordException;
 import '../host/io.dart';
 import '../io/streams.dart';
 import '../util/tlsh.dart';
+import 'cli_hints.dart';
 import 'globals.dart';
 import 'std_stream.dart';
 
 const String zxSearchUsage = '''
-Usage: zx search ARCHIVE... WORDS | FILE
-  zx search docs.zx radio antenna        files with both words
-  zx search docs.zx "digital voice"      these words, together, in order
-  zx search docs.zx radio OR antenna     either word
-  zx search photos.zx cat.jpg            this file: copies, the same
-                                         picture at any size or format
-                                         (turned or mirrored too), then
-                                         files with similar bytes
-Words are found in file names, and inside text files once the archive
-has a text index; pictures once the archive has an image index (both
-made by zx index ARCHIVE). Case and accents do not matter.
-More options:
-   -sha256=HEX     files with this SHA-256
-   -sha1=HEX       files with this SHA-1 (needs zx index)
-   -like=FILE      files with bytes similar to FILE (or a TLSH digest)
-   -file=FILE      the FILE, when its name is also a .zx archive
-   -n=N            at most N similar files and N word matches per
-                   archive (default 20)
-   -mmaxdist=N     similar files up to TLSH distance N (default 100)
-   -mversion=G     search the archive as of generation G or a date
-   -json           one JSON object per line
-   -p{Password}    password of encrypted archives
-Exit code 0 when something was found, 1 when nothing, 2 on an error.
+zx search: find files in .zx archives
+
+Usage: zx search ARCHIVE WORDS...    files with these words
+       zx search ARCHIVE FILE        this file: its copies, the same
+                                     picture, files that look like it
+
+Type the words as in a web search:
+  radio antenna        files with both words (in any order, anywhere)
+  "digital voice"      these words together, in this order
+  radio OR antenna     files with either word
+  radio NOT antenna    radio, but not antenna
+  ante*                words that start with ante: antenna, antennas...
+Big or small letters and accents do not matter: informacao finds
+informação. Words are looked for in file names, and inside the files
+once the archive is indexed (zx index ARCHIVE).
+
+Examples:
+  zx search docs.zx antenna                 a word
+  zx search docs.zx radio antenna           both words
+  zx search docs.zx "digital voice"         a phrase
+  zx search docs.zx dipole OR yagi          either one
+  zx search docs.zx radio NOT antenna       leave antenna out
+  zx search docs.zx report*                 report, reports, reporting...
+  zx search docs.zx "radio log" 2026        a phrase and a word
+  zx search photos.zx holiday.jpg           this picture, even resized,
+                                            turned or in another format
+  zx search backup.zx contract.pdf          is this file in the backup?
+  zx search 2025.zx 2026.zx antenna         several archives at once
+  zx search photos.zx cat.jpg -json         one result per line, for scripts
+
+The first time, index the archive so the search can look inside files
+and compare pictures (once; it then stays up to date by itself):
+  zx index docs.zx                          words, pictures and SHA-1
+  zx index photos.zx -mindex=image:good     pictures also cropped or framed
+  (see zx index -help)
+
+The Match column says how each file was found:
+  name               its name has the words
+  text               the words are inside it
+  sha256             the same file, byte for byte
+  image 12           the same picture (12 of 256 bits differ; up to 31 is
+                     the same picture)
+  image turned       the same picture turned by 90 or 180 degrees
+  image mirrored     the same picture mirrored
+  image points 40    the picture cropped, framed or edited (40 points agree;
+                     needs image:good or image:best)
+  tlsh 35            not the same, but similar bytes (35: the lower, the
+                     closer)
+
+Switches:
+  -n=N               show at most N files of each kind (default 20)
+  -json              one JSON object per line instead of a table
+  -sha256=HEX        the file with this SHA-256 (64 hex digits)
+  -sha1=HEX          the file with this SHA-1 (needs zx index)
+  -like=FILE         files with bytes similar to FILE (or -like=T1... a
+                     TLSH digest)
+  -file=FILE         look for FILE even when its name ends with .zx
+  -mmaxdist=N        how different similar files may be (TLSH, default 100)
+  -mversion=G        search the archive as it was: a generation number
+                     (-mversion=3) or a date (-mversion=2026-09-01)
+  -p{Password}       the password of encrypted archives: -pSecret
+Exit code: 0 something was found, 1 nothing, 2 an error.
 ''';
+
+/// The switches, as typed, for suggestions.
+const List<String> _known = [
+  '-n=',
+  '-json',
+  '-sha256=',
+  '-sha1=',
+  '-like=',
+  '-file=',
+  '-mmaxdist=',
+  '-mversion=',
+  '-help',
+];
 
 /// Hex text to bytes, or null.
 Uint8List? _hex(String s, int len) {
@@ -123,15 +176,25 @@ int runSearchCommand(List<String> args, CliIo io) {
           version = v;
         case 'json':
           json = true;
-        case 'h' || 'help' || '-help':
+        case 'h' || 'help' || '-help' || '?':
           out(zxSearchUsage);
           return 0;
         default:
-          if (o.startsWith('p') && eq < 0) {
+          final near = closestWord(eq < 0 ? a : a.substring(0, eq + 2), _known);
+          if (o.startsWith('p') && eq < 0 && near == null) {
             password = body.substring(1);
             continue;
           }
-          err('Unknown option: $a\n$zxSearchUsage');
+          if (near == null &&
+              eq < 0 &&
+              RegExp(r'^-\p{L}', unicode: true).hasMatch(a)) {
+            err('Unknown option: $a\n'
+                'To leave out files with a word, write NOT before it: '
+                'zx search ARCHIVE ... NOT ${a.substring(1)}\n'
+                'All switches and examples: zx search -help\n');
+            return 2;
+          }
+          err(unknownOptionMessage(a, _known, 'zx search -help'));
           return 2;
       }
       if (n < 0 || maxDist < 0) {
@@ -175,7 +238,17 @@ int runSearchCommand(List<String> args, CliIo io) {
     }
     final textQuery = words.isEmpty ? null : words.join(' ');
     if (archives.isEmpty) {
-      err('Error: no .zx archive given\n$zxSearchUsage');
+      final named = positional.where((p) => p.toLowerCase().endsWith('.zx'));
+      err(named.isNotEmpty
+          ? 'Error: no such archive: ${named.first}\n'
+          : positional.isEmpty
+              ? 'What to search? Put the archive first, then the words or '
+                  'a file:\n'
+                  '  zx search docs.zx antenna\n'
+                  '  zx search photos.zx holiday.jpg\n'
+                  'All switches and examples: zx search -help\n'
+              : 'Error: no .zx archive given: the archive comes first, as in\n'
+                  '  zx search docs.zx ${positional.join(' ')}\n');
       return 2;
     }
 
@@ -228,7 +301,12 @@ int runSearchCommand(List<String> args, CliIo io) {
       }
     }
     if (q.isEmpty) {
-      err('Error: nothing to search for\n$zxSearchUsage');
+      final a = archives.first.$1;
+      err('What to look for in $a? Type words or a file after it:\n'
+          '  zx search $a antenna\n'
+          '  zx search $a "digital voice"\n'
+          '  zx search $a holiday.jpg\n'
+          'All switches and examples: zx search -help\n');
       return 2;
     }
 
@@ -251,6 +329,8 @@ int runSearchCommand(List<String> args, CliIo io) {
         err('Error: $name: $e\n');
         return 2;
       }
+      // the tip for image:good only when the picture was not found at all
+      final found = r.hits.isNotEmpty;
       for (final h in r.hits) {
         hits.add(_Hit(
             name, h.path, h.size, h.generation, h.match.label, h.distance));
@@ -260,12 +340,19 @@ int runSearchCommand(List<String> args, CliIo io) {
           ZxSearchNote.multiVolume =>
             '$name: a multi-volume archive has no index: only names, '
                 'SHA-256 and similar bytes were searched',
-          ZxSearchNote.noSha1Index => '$name: no SHA-1 index (zx index $name)',
-          ZxSearchNote.noTextIndex => '$name: only file names were searched; '
-              'to search inside the files: zx index $name',
+          ZxSearchNote.noSha1Index => '$name has no SHA-1 index yet. '
+              'Make it once with: zx index $name -mindex=sha1',
+          ZxSearchNote.noTextIndex =>
+            'only file names were searched in $name. To search inside '
+                'the files too, index it once: zx index $name',
           ZxSearchNote.noImageIndex =>
-            '$name: no image index, pictures were not compared '
-                '(zx index $name)',
+            'pictures were not compared: $name has no image index yet. '
+                'Make it once with: zx index $name -mindex=image',
+          ZxSearchNote.noImagePoints => found
+              ? ''
+              : 'only whole pictures were compared in $name. To also find '
+                  'this picture cropped, framed or edited: '
+                  'zx index $name -mindex=image:good',
           ZxSearchNote.plainPicture => '',
         });
       }
@@ -303,6 +390,7 @@ int runSearchCommand(List<String> args, CliIo io) {
             '${multi ? '${h.archive}: ' : ''}${h.path}\n');
       }
     }
+    if (hits.isEmpty && !json) err('Nothing found.\n');
     return hits.isEmpty ? 1 : 0;
   } on ZxNeedPasswordException {
     err('Error: an encrypted archive needs its password (-p)\n');

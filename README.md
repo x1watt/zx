@@ -214,11 +214,14 @@ zx sql notes.zx                           # interactive shell, like sqlite3
 zx a -msign=@admin.nsec book.zx chapters/ # sealed: the key is the admin
 zx seal -full book.zx                     # who signed what; was it changed?
 
-# Finding files by content
-zx index photos.zx                        # SHA-1 of every file, for search
-zx search photos.zx cat.jpg               # is this file in the archive?
-zx search docs.zx "digital voice"         # words in names and inside files
-zx index -mindex=image:good photos.zx     # pictures also found cropped or framed
+# Finding files, as in a web search (guide: https://x1watt.github.io/zx/search.html)
+zx index docs.zx                          # once: words inside files, pictures, SHA-1
+zx search docs.zx radio antenna           # files with both words, in names or inside
+zx search docs.zx "digital voice"         # these words together, in order
+zx search docs.zx dipole OR yagi          # either word
+zx search docs.zx radio NOT antenna       # leave a word out
+zx search photos.zx cat.jpg               # this file: copies, the same picture
+zx index photos.zx -mindex=image:good     # pictures also found cropped or framed
 
 # The README of an archive
 zx readme project.zx                      # the README.md at its top
