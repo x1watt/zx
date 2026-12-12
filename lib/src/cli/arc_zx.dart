@@ -16,6 +16,7 @@ import '../format/zx/zx_format.dart';
 import '../format/zx/zx_handler.dart';
 import '../format/zx/zx_sfx.dart' show zxSfxHasMarker;
 import '../io/streams.dart';
+import '../db/index/content_index.dart';
 import 'arc_handlers.dart';
 import 'common.dart';
 import 'zx_zcm_auto.dart';
@@ -174,7 +175,38 @@ class ZxArc extends InArchive {
       compactFile(r.files.isNotEmpty ? r.files.last : path, keep,
           onFile: onFile, reopenFrom: h.archivePath ?? path);
     }
-    return r;
+    final warnings = [...r.warnings, ..._index(path, r)];
+    return ZxUpdateFileResult(r.files, r.result, warnings);
+  }
+
+  /// Told what the content index did after an update ("Indexed ...").
+  void Function(String line)? onIndexInfo;
+
+  // the content index after an update (-mindex, or the one the archive
+  // has); its problems are warnings, the update stays
+  List<String> _index(String path, ZxUpdateFileResult r) {
+    if (r.files.length > 1) {
+      // a volume set: no database
+      return h.options.index == null
+          ? const []
+          : ['zx: a multi-volume archive has no content index (-mindex)'];
+    }
+    final target = r.files.isNotEmpty ? r.files.last : path;
+    try {
+      final req = h.options.index;
+      final done = ZxContentIndexer.afterUpdate(target,
+          requested: req == null ? null : ZxContentIndexer.parseIds(req),
+          password: h.options.write.password);
+      if (done == null) return const [];
+      final (ids, res) = done;
+      onIndexInfo?.call('Indexed ${ids.join(', ')}: ${res.files} files'
+          '${res.failed > 0 ? ', ${res.failed} failed' : ''}');
+      return [for (final e in res.errors) 'zx index: $e'];
+    } on ArgumentError catch (e) {
+      return ['zx: -mindex: ${e.message}'];
+    } on Exception catch (e) {
+      return ['zx: content index not updated: $e'];
+    }
   }
 
   /// Compacts the archive at [path] (see ZxHandler.compact); the handler

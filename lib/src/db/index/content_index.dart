@@ -191,6 +191,65 @@ class ZxContentIndexer {
   /// a batch at a time: at most [batchFiles] contents or [batchBytes]
   /// bytes read per commit. With [reindex] the extractors start again
   /// from nothing. [onProgress] is called after each content.
+  /// The extractor ids of a `-mindex=` list: empty or 'all' for every
+  /// one; throws an ArgumentError naming an unknown one.
+  static List<String> parseIds(String? list) {
+    if (list == null ||
+        list.trim().isEmpty ||
+        list.trim().toLowerCase() == 'all') {
+      return zxExtractors.keys.toList();
+    }
+    final ids = [for (final s in list.split(',')) s.trim().toLowerCase()];
+    for (final id in ids) {
+      if (!zxExtractors.containsKey(id)) {
+        throw ArgumentError(
+            'unknown index "$id" (known: ${zxExtractors.keys.join(', ')})');
+      }
+    }
+    return ids;
+  }
+
+  /// After an update of the archive at [path]: indexes what the update
+  /// added, with the extractors [requested] (`zx a -mindex`) and the ones
+  /// the archive already has (an index, once made, stays up to date).
+  /// Null when there is nothing to do (no index asked, none there).
+  /// Throws a ZxDbException for a multi-volume archive when an index is
+  /// asked (they have no database).
+  static (List<String>, ZxIndexResult)? afterUpdate(String path,
+      {List<String>? requested, String? password}) {
+    final view = ZxArchiveView.open(path, password: password);
+    if (view == null) return null;
+    try {
+      if (view.reader.volumes.multi) {
+        if (requested == null || requested.isEmpty) return null;
+        throw ZxDbException(
+            'a multi-volume archive has no database, so no content index',
+            ZxDbError.unsupported);
+      }
+      final have = <String>[];
+      final ro = ZxDatabase.open(path, password: password, readOnly: true);
+      try {
+        have.addAll(status(ro.readSnapshot()).keys);
+      } finally {
+        ro.close();
+      }
+      final want = <String>{...have, ...?requested};
+      final ids = zxExtractors.keys.where(want.contains).toList();
+      if (ids.isEmpty) return null;
+      final db = ZxDatabase.open(path, password: password);
+      try {
+        return (
+          ids,
+          run(db, view, [for (final id in ids) zxExtractors[id]!()])
+        );
+      } finally {
+        db.close();
+      }
+    } finally {
+      view.close();
+    }
+  }
+
   static ZxIndexResult run(
       ZxDatabase db, ZxArchiveView archive, List<ZxExtractor> extractors,
       {bool reindex = false,

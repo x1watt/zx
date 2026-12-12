@@ -117,9 +117,11 @@ void main() {
       () async {
     await zx(['index', arc]);
     write('new.txt', text(100, 'new'));
-    await zx(['u', arc, src]);
-    var r = await zx(['index', arc]);
-    expect(r.out, contains('1 files'), reason: '$r');
+    // the update indexes the one new file itself
+    var r = await zx(['u', arc, src]);
+    expect(r.out, contains('Indexed sha1, text, image: 1 files'), reason: '$r');
+    r = await zx(['index', arc]);
+    expect(r.out, contains(': 0 files'), reason: '$r');
     final c = File('$src/c.txt').readAsBytesSync();
     await zx(['d', arc, 'src/c.txt']);
     r = await zx(['search', arc, '-sha1=${hex(Sha1.hash(c))}']);
@@ -214,6 +216,42 @@ void main() {
     r = await zx(['index', last.last]);
     expect(r.code, 1, reason: '$r');
     expect(r.err, contains('multi-volume'));
+  });
+
+  test('zx a -mindex indexes while adding; an index stays up to date',
+      () async {
+    final arc2 = '${tmp.path}/b.zx';
+    var r = await zx(['a', '-mindex', arc2, src]);
+    expect(r.code, 0, reason: '$r');
+    expect(r.out, contains('Indexed sha1, text, image'));
+    r = await zx(['index', arc2, '-mstatus']);
+    expect(r.out, contains('sha1: 4 files'));
+    expect(r.out, contains('text: '));
+    // a later update, without -mindex, keeps the index up to date
+    write('later.txt', utf8.encode('a quokka smiles at the camera'));
+    r = await zx(['u', arc2, src]);
+    expect(r.code, 0, reason: '$r');
+    r = await zx(['search', arc2, 'quokka', '-json']);
+    expect(r.code, 0, reason: '$r');
+    expect(r.out, contains('later.txt'));
+    expect(r.err, isNot(contains('only file names')));
+    r = await zx(['index', arc2, '-mstatus']);
+    expect(r.out, isNot(contains('up to generation')));
+  });
+
+  test('no index unless asked; a bad name is a warning', () async {
+    write('later.txt', utf8.encode('a quokka'));
+    var r = await zx(['u', arc, src]);
+    expect(r.code, 0, reason: '$r');
+    r = await zx(['index', arc, '-mstatus']);
+    expect(r.out, contains('sha1: not indexed'));
+    expect(r.out, contains('text: not indexed'));
+    expect(r.out, contains('image: not indexed'));
+    write('later2.txt', utf8.encode('more'));
+    r = await zx(['u', '-mindex=colour', arc, src]);
+    expect('${r.out}${r.err}', contains('unknown index "colour"'));
+    r = await zx(['index', arc, '-mstatus']);
+    expect(r.out, contains('sha1: not indexed'));
   });
 
   group('text', () {

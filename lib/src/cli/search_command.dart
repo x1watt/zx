@@ -8,19 +8,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../crypto/sha1.dart';
-import '../crypto/sha256.dart';
 import '../db/index/content_image.dart';
-import '../db/index/content_index.dart';
-import '../db/fts_text.dart' show ftsTokenize;
-import '../db/index/content_text.dart';
-import '../db/meta/meta_store.dart';
+import '../db/index/content_search.dart';
 import '../db/system/archive_view.dart';
 import '../db/system/sys_vtab.dart';
-import '../db/system/tlsh_index.dart';
-import '../db/zxdb.dart';
-import '../format/zx/zx_format.dart' show ZxKind;
-import '../image/pdq.dart';
 import '../format/zx/zx_reader.dart' show ZxNeedPasswordException;
 import '../host/io.dart';
 import '../io/streams.dart';
@@ -65,24 +56,27 @@ Uint8List? _hex(String s, int len) {
   return b;
 }
 
-/// The SHA-256, SHA-1 and TLSH of a file, read once.
-(Uint8List, Uint8List, String?) _hashFile(String path) {
-  final s = openInputFile(path);
-  try {
-    final a = Sha256(), b = Sha1(), t = Tlsh();
-    final buf = Uint8List(1 << 20);
-    while (true) {
-      final n = s.read(buf, 0, buf.length);
-      if (n <= 0) break;
-      a.update(buf, 0, n);
-      b.update(buf, 0, n);
-      t.update(buf, 0, n);
-    }
-    return (a.digest(), b.digest(), t.digest());
-  } finally {
-    s.close();
-  }
-}
+/// The query of a file on disk: its hashes, read once, and its picture.
+ZxSearchQuery _queryOfFile(String path, {bool picture = true}) =>
+    ZxSearchQuery.ofContent((update) {
+      final s = openInputFile(path);
+      try {
+        final buf = Uint8List(1 << 20);
+        while (true) {
+          final n = s.read(buf, 0, buf.length);
+          if (n <= 0) break;
+          update(buf, n);
+        }
+      } finally {
+        s.close();
+      }
+    }, () {
+      if (!picture) return null;
+      final f = File(path);
+      return f.lengthSync() <= ZxImageExtractor.maxBytes
+          ? f.readAsBytesSync()
+          : null;
+    });
 
 class _Hit {
   final String archive, path, match;
@@ -185,30 +179,29 @@ int runSearchCommand(List<String> args, CliIo io) {
       return 2;
     }
 
-    Uint8List? qSha256, qSha1;
-    String? qTlsh;
-    List<ZxPdqHash>? qImage;
+    final q = ZxSearchQuery(words: textQuery);
     final notes = <String>[];
     if (sha256Hex != null) {
-      qSha256 = _hex(sha256Hex, 32);
-      if (qSha256 == null) {
+      q.sha256 = _hex(sha256Hex, 32);
+      if (q.sha256 == null) {
         err('Error: -sha256 needs 64 hex digits\n');
         return 2;
       }
     }
     if (sha1Hex != null) {
-      qSha1 = _hex(sha1Hex, 20);
-      if (qSha1 == null) {
+      q.sha1 = _hex(sha1Hex, 20);
+      q.sha1Asked = true;
+      if (q.sha1 == null) {
         err('Error: -sha1 needs 40 hex digits\n');
         return 2;
       }
     }
     if (like != null) {
       if (TlshDigest.parse(like) != null) {
-        qTlsh = like;
+        q.tlsh = like;
       } else if (File(abs(like)).existsSync()) {
-        qTlsh = _hashFile(abs(like)).$3;
-        if (qTlsh == null) {
+        q.tlsh = _queryOfFile(abs(like), picture: false).tlsh;
+        if (q.tlsh == null) {
           err('Error: $like is too small or too uniform for a TLSH digest '
               '(50 bytes at least)\n');
           return 2;
@@ -224,24 +217,16 @@ int runSearchCommand(List<String> args, CliIo io) {
         err('Error: no such file: $f\n');
         return 2;
       }
-      final (a, b, t) = _hashFile(abs(f));
-      qSha256 ??= a;
-      qSha1 ??= b;
-      qTlsh ??= t;
-      final fl = File(abs(f));
-      if (fl.lengthSync() <= ZxImageExtractor.maxBytes) {
-        final bytes = fl.readAsBytesSync();
-        qImage = ZxImageExtractor.hashesOf(bytes);
-        if (qImage != null && qImage.first.quality < ZxPdq.minQuality) {
-          notes.add('$f is too plain a picture to look for by how it looks');
-          qImage = null;
-        }
+      final fq = _queryOfFile(abs(f));
+      q.sha256 ??= fq.sha256;
+      q.sha1 ??= fq.sha1;
+      q.tlsh ??= fq.tlsh;
+      q.image = fq.image;
+      if (fq.plainPicture) {
+        notes.add('$f is too plain a picture to look for by how it looks');
       }
     }
-    if (qSha256 == null &&
-        qSha1 == null &&
-        qTlsh == null &&
-        (textQuery == null || textQuery.trim().isEmpty)) {
+    if (q.isEmpty) {
       err('Error: nothing to search for\n$zxSearchUsage');
       return 2;
     }
@@ -255,128 +240,36 @@ int runSearchCommand(List<String> args, CliIo io) {
 
     final hits = <_Hit>[];
     for (final (name, view) in archives) {
-      final ZxIndexView v;
+      final ZxSearchResult r;
       try {
-        v = view.at(asOf);
+        r = zxSearchArchive(view, abs(name), q,
+            password: password, asOf: asOf, n: n, maxDistance: maxDist);
+      } on ZxNeedPasswordException {
+        rethrow;
       } on Object catch (e) {
         err('Error: $name: $e\n');
         return 2;
       }
-      final gen = v.generation.number;
-      final seen = <int>{};
-      void add(int i, String match, [int? distance]) {
-        if (!seen.add(i)) return;
-        final e = v.entries[i];
-        hits.add(_Hit(name, e.path, e.size, e.since ?? gen, match, distance));
+      for (final h in r.hits) {
+        hits.add(_Hit(
+            name, h.path, h.size, h.generation, h.match.label, h.distance));
       }
-
-      // the database, when the archive has one
-      ZxDatabase? db;
-      if (!view.reader.volumes.multi) {
-        try {
-          db = ZxDatabase.open(abs(name), password: password, readOnly: true);
-        } on Object {
-          db = null;
-        }
-      }
-      try {
-        if (qSha256 != null) {
-          for (final i in v.findBySha256(qSha256)) {
-            add(i, 'sha256');
-          }
-        }
-        if (qSha1 != null) {
-          final snap = db?.readSnapshot();
-          final st =
-              snap == null ? null : ZxContentIndexer.status(snap)['sha1'];
-          if (st == null) {
-            if (sha1Hex != null) {
-              notes.add(view.reader.volumes.multi
-                  ? '$name: a multi-volume archive has no SHA-1 index'
-                  : '$name: no SHA-1 index (zx index $name)');
-            }
-          } else {
-            for (final sha in ZxMetaSchema.lookupFingerprint(
-                snap!, ZxSha1Extractor.algorithm, qSha1)) {
-              for (final i in v.findBySha256(sha)) {
-                add(i, 'sha1');
-              }
-            }
-          }
-        }
-        final tq = textQuery;
-        if (tq != null && tq.trim().isNotEmpty) {
-          // file names first, then the words inside files
-          var named = 0;
-          for (var i = 0; i < v.entries.length && named < n; i++) {
-            final e = v.entries[i];
-            if (e.kind != ZxKind.file) continue;
-            if (ZxContentText.matches(tq, ftsTokenize(e.path))) {
-              add(i, 'name');
-              named++;
-            }
-          }
-          final snap = db?.readSnapshot();
-          if (snap == null || ZxContentIndexer.status(snap)['text'] == null) {
-            notes.add(view.reader.volumes.multi
-                ? '$name: only file names were searched (a multi-volume '
-                    'archive has no text index)'
-                : '$name: only file names were searched; to search inside '
-                    'the files: zx index $name');
-          } else {
-            var found = 0;
-            for (final m in ZxContentText.search(snap, tq, n: 1 << 30)) {
-              for (final i in v.findBySha256(m.sha256)) {
-                if (!seen.contains(i)) found++;
-                add(i, 'text');
-              }
-              if (found >= n) break;
-            }
-          }
-        }
-        final qi = qImage;
-        if (qi != null) {
-          final snap = db?.readSnapshot();
-          if (snap == null || ZxContentIndexer.status(snap)['image'] == null) {
-            notes.add(view.reader.volumes.multi
-                ? '$name: a multi-volume archive has no image index'
-                : '$name: no image index, pictures were not compared '
-                    '(zx index $name)');
-          } else {
-            var found = 0;
-            for (final m in ZxContentImages.search(snap, qi)) {
-              for (final i in v.findBySha256(m.sha256)) {
-                if (seen.contains(i)) continue;
-                add(
-                    i,
-                    m.orientation == ZxPdqDihedral.original
-                        ? 'image'
-                        : m.orientation.index < 4
-                            ? 'image turned'
-                            : 'image mirrored',
-                    m.distance);
-                found++;
-              }
-              if (found >= n) break;
-            }
-          }
-        }
-        if (qTlsh != null && n > 0) {
-          final sim = ZxSimilarity(view,
-              database: db == null ? null : ZxStoreMetaAccess(db.store));
-          var similar = 0;
-          for (final h in sim.similar(qTlsh, n + seen.length,
-              asOf: asOf, maxDistance: maxDist)) {
-            // an entry found by its hash is listed once, as that
-            if (seen.contains(h.entry)) continue;
-            add(h.entry, 'tlsh', h.distance);
-            if (++similar >= n) break;
-          }
-        }
-      } finally {
-        db?.close();
+      for (final note in r.notes) {
+        notes.add(switch (note) {
+          ZxSearchNote.multiVolume =>
+            '$name: a multi-volume archive has no index: only names, '
+                'SHA-256 and similar bytes were searched',
+          ZxSearchNote.noSha1Index => '$name: no SHA-1 index (zx index $name)',
+          ZxSearchNote.noTextIndex => '$name: only file names were searched; '
+              'to search inside the files: zx index $name',
+          ZxSearchNote.noImageIndex =>
+            '$name: no image index, pictures were not compared '
+                '(zx index $name)',
+          ZxSearchNote.plainPicture => '',
+        });
       }
     }
+    notes.removeWhere((x) => x.isEmpty);
 
     for (final note in notes) {
       err('Note: $note\n');

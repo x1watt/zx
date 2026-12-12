@@ -92,14 +92,12 @@ int runIndexCommand(List<String> args, CliIo io) {
     return 1;
   }
 
-  final ids = (list == null || list.isEmpty || list.toLowerCase() == 'all')
-      ? zxExtractors.keys.toList()
-      : [for (final s in list.split(',')) s.trim().toLowerCase()];
-  for (final id in ids) {
-    if (!zxExtractors.containsKey(id)) {
-      err('Unknown index "$id" (known: ${zxExtractors.keys.join(', ')})\n');
-      return 1;
-    }
+  final List<String> ids;
+  try {
+    ids = ZxContentIndexer.parseIds(list);
+  } on ArgumentError catch (e) {
+    err('Error: ${e.message}\n');
+    return 1;
   }
 
   final cwd = io.workingDirectory;

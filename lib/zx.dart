@@ -132,6 +132,12 @@ export 'src/format/zx/zx_codecs.dart'
 export 'src/format/zx/zx_format.dart'
     show ZxEntry, ZxKind, ZxCheck, ZxIndex, ZxGeneration, ZxHeader;
 export 'src/util/tlsh.dart' show Tlsh, tlshDistance;
+export 'src/db/index/content_index.dart'
+    show ZxIndexResult, ZxIndexStatus, ZxIndexProgress, zxExtractors;
+export 'src/db/index/content_search.dart'
+    show ZxSearchQuery, ZxSearchHit, ZxSearchResult, ZxMatch, ZxSearchNote;
+export 'src/image/image_luma.dart' show zxDecodeLuma, zxIsPicture, ZxLumaImage;
+export 'src/image/pdq.dart' show ZxPdq, ZxPdqHash, ZxPdqDihedral;
 export 'src/version.dart' show zxVersionString;
 
 // zxdb, the database inside a .zx archive (in a worker isolate).

@@ -402,6 +402,8 @@ zx search docs.zx radio antenna          # files with both words (names and text
 zx search docs.zx "digital voice"        # these words, together, in order
 zx search docs.zx radio OR antenna       # either word
 zx search a.zx b.zx cat.jpg -json        # several archives, JSON lines
+zx a -mindex photos.zx new/              # add and index the new files (-mindex=sha1,image: only these)
+zx u photos.zx new/                      # an archive with an index keeps it up to date by itself
 zx search photos.zx cat.jpg -mversion=2026-09-01   # as of a date or generation
 ```
 
@@ -439,7 +441,15 @@ the path; `-n` (20) bounds the similar files and the text matches,
 `-mmaxdist` (100) the TLSH distance. Exit
 code 0 when something was found, 1 when nothing, 2 on an error.
 
-From Dart: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor(),
+An index is made only when asked (`zx index`, or `-mindex` on `zx a` and
+`zx u`); once an archive has one, every later update adds what it wrote
+to it, so it stays up to date without the option (`zx index -mstatus`
+shows it).
+
+From Dart, on an open archive: `ZxArchive.index()`, `indexStatus()` and
+`search(words:, bytes:, file:)`, which gives the hits (path, how each
+matched, distance) and notes for what could not be searched; `add` keeps
+an index up to date. Lower down: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor(),
 ZxTextExtractor(), ZxImageExtractor()])`, `ZxContentText.search(snapshot,
 query)`, `ZxContentImages.search(snapshot, hashes)`, `zxDecodeLuma` and
 `ZxPdq.hashes` (`lib/src/image`) and

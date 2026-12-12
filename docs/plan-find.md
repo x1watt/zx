@@ -338,7 +338,7 @@ the archives are used on), under the 2 GB build limit:
 | 1 (done 2026-12-12) | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx search -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
 | 2 (done 2026-12-12) | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
 | 3 (done 2026-12-12) | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
-| 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
+| 4 (done 2026-12-12, but SQL functions and the app's search box) | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
 | 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (region hashes) | the crop fixtures found at good, not at normal |
 | 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |
 | 7 | image level **best**: ORB feature points, their index, the size and time estimate before indexing | collage and strong crop fixtures found; size and time printed match the measures |

@@ -179,6 +179,10 @@ class ZxHandlerOptions {
   /// Compact after the update: keep this many generations (null: no).
   int? compactKeep;
 
+  /// `-mindex[=LIST]`: the content index to make after the update ('' for
+  /// every one; null: only keep up to date the one the archive has).
+  String? index;
+
   /// A pipe (openSeq) is read in one pass, every version of every
   /// generation in stream order (-mpipe=onepass), instead of being copied
   /// to a temporary file first and read as a file (-mpipe=spool, the
@@ -1338,6 +1342,10 @@ class ZxHandler {
       }
       if (name == 'generations' || name == 'gens') {
         o.listGenerations = flag();
+        continue;
+      }
+      if (name == 'index') {
+        o.index = str();
         continue;
       }
       if (name == 'compact') {

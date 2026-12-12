@@ -577,6 +577,7 @@ void _compress(
         callback.zxWarning('zcm: $w');
       }
     };
+    outArchive.onIndexInfo = callback.zxInfo;
     try {
       final res = outArchive.updateFile(
           target, updatePairs2.length, updateCallbackSpec,

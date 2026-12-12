@@ -24,6 +24,12 @@ import 'readme/markdown.dart' show MdDocument;
 import 'readme/readme.dart';
 import 'readme/readme_links.dart' show checkReadme;
 import 'util/tlsh.dart' show tlshDistance;
+import 'db/index/content_index.dart';
+import 'db/index/content_search.dart';
+import 'db/storage_api.dart' show ZxDbException, ZxDbError;
+import 'db/system/archive_view.dart' show ZxArchiveView;
+import 'db/system/sys_vtab.dart' show SysAsOf;
+import 'db/zxdb.dart' show ZxDatabase;
 import 'format/zx/zx_seal.dart'
     show
         ZxGenerationSeal,
@@ -832,6 +838,97 @@ class ZxArchive {
       for (final i in items)
         if (i.sha256 == h) i
     ];
+  }
+
+  /// .zx: makes the content index that [search] uses (docs/plan-find.md):
+  /// the extractors [only] names (sha1, text, image; null: all), reading
+  /// only what is not indexed yet; [reindex] starts again from nothing.
+  /// An archive with an index keeps it up to date at every [add] by
+  /// itself. Throws a ZxDbException for a multi-volume archive.
+  Future<ZxIndexResult> index(
+      {List<String>? only, bool reindex = false}) async {
+    _needZx('a content index');
+    final p = path, pw = password;
+    final ids = ZxContentIndexer.parseIds(only?.join(','));
+    final r = await Isolate.run(() {
+      final view = ZxArchiveView.open(p, password: pw);
+      if (view == null) throw const SevenZipException('zx: not a zx archive');
+      try {
+        if (view.reader.volumes.multi) {
+          throw ZxDbException('a multi-volume archive has no content index',
+              ZxDbError.unsupported);
+        }
+        final db = ZxDatabase.open(p, password: pw);
+        try {
+          return ZxContentIndexer.run(
+              db, view, [for (final id in ids) zxExtractors[id]!()],
+              reindex: reindex);
+        } finally {
+          db.close();
+        }
+      } finally {
+        view.close();
+      }
+    });
+    await reload();
+    return r;
+  }
+
+  /// .zx: what the content index holds, by extractor (empty: none).
+  Future<Map<String, ZxIndexStatus>> indexStatus() async {
+    _needZx('a content index');
+    final p = path, pw = password;
+    return Isolate.run(() {
+      final view = ZxArchiveView.open(p, password: pw);
+      if (view == null || view.reader.volumes.multi) {
+        view?.close();
+        return const <String, ZxIndexStatus>{};
+      }
+      view.close();
+      final db = ZxDatabase.open(p, password: pw, readOnly: true);
+      try {
+        return ZxContentIndexer.status(db.readSnapshot());
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+  /// .zx: finds files by content, as `zx search` does: [words] (all of
+  /// them, "a phrase", a OR b) in names and inside text files, and/or a
+  /// file given as [bytes] or by its [file] path on disk (its exact
+  /// copies, the same picture at any size or format, files with similar
+  /// bytes), or a [query] built by hand. At most [n] files of each kind;
+  /// [generation] searches an older state. The result's notes say what
+  /// could not be searched (no index of a kind).
+  Future<ZxSearchResult> search(
+      {String? words,
+      Uint8List? bytes,
+      String? file,
+      ZxSearchQuery? query,
+      int n = 20,
+      int? generation}) async {
+    _needZx('search');
+    final p = path, pw = password;
+    return Isolate.run(() {
+      final q = query ??
+          (bytes != null
+              ? ZxSearchQuery.ofBytes(bytes)
+              : file != null
+                  ? ZxSearchQuery.ofBytes(File(file).readAsBytesSync())
+                  : ZxSearchQuery());
+      if (words != null) q.words = words;
+      final view = ZxArchiveView.open(p, password: pw);
+      if (view == null) throw const SevenZipException('zx: not a zx archive');
+      try {
+        return zxSearchArchive(view, p, q,
+            password: pw,
+            n: n,
+            asOf: generation == null ? null : SysAsOf.generation(generation));
+      } finally {
+        view.close();
+      }
+    });
   }
 
   /// .zx: the items whose TLSH digest is within [maxDistance] of the

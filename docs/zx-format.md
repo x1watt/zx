@@ -1320,6 +1320,29 @@ flags: bit 0 some value has a ttl). A stored value is `u8 0, value` or
 `u8 1, u64 expiry (ms since 1970-01-01 UTC), value`; a value whose expiry
 has passed is absent, and a fold or a compaction removes it.
 
+### 16.7 The content index (informative, zx)
+
+Made only on request (`zx index`, `zx a -mindex`), then kept up to date
+by every update; readers that do not know it ignore these trees. Keys
+use the key codec of the database; "record" is its record encoding.
+
+- `zx_index_state`: key (extractor id), record [version, generation
+  covered, files, bytes read, failed]. `zx_index_done`: key (extractor
+  id, sha256), record [version]: the contents already read.
+- `sha1`: rows of `zx_fingerprints` (sha256, 'sha1', 20 byte digest,
+  'zx', time), and `zx_fp_lookup`: key (algorithm, value, sha256), empty
+  value, kept with every `zx_fingerprints` row.
+- `text`: `zx_text_post` key (term, first document number), value: per
+  document, vints (document minus the previous one, 0 for the first;
+  term count; that many positions as differences); `zx_text_docs` key
+  sha256, record [document number]; `zx_text_ids` key (document number),
+  record [sha256, word count]; `zx_text_stats` keys ('N'), ('len'),
+  ('next'), record [count]. Terms are folded words (lowercase, common
+  diacritics removed) of at most 40 characters, positions count words.
+- `image`: `zx_img_hashes` key (first picture number), value: 65 bytes a
+  picture (sha256, PDQ hash in the reference's hex order, quality
+  0..100); `zx_img_stats` keys ('N'), ('next').
+
 ## 17. Seals (signed generations)
 
 A file can be changed by whoever holds it; a seal makes every change
