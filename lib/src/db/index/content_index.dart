@@ -22,12 +22,14 @@ import 'dart:typed_data';
 
 import '../../format/zx/zx_format.dart';
 import '../../format/zx/zx_handler.dart' show ZxEntryStream;
+import '../../format/zx/zx_reader.dart' show ZxArchiveReader;
 import '../../crypto/sha1.dart';
 import '../keycodec.dart';
 import '../meta/meta_store.dart';
 import '../record.dart';
 import '../system/archive_view.dart';
 import '../zxdb.dart';
+import 'content_text.dart';
 
 /// Computes facts about one file from its bytes.
 abstract class ZxExtractor {
@@ -38,18 +40,37 @@ abstract class ZxExtractor {
   /// older version is read again.
   int get version;
 
-  /// Whether the extractor wants a file of [size] bytes at [path].
+  /// Whether the extractor wants a file of [size] bytes at [path] (a
+  /// file it does not want is not read for it).
   bool wants(String path, int size) => true;
 
   /// Starts a file (its content is [sha256]).
   void begin(Uint8List sha256, String path, int size);
 
-  /// The next piece of the file's bytes.
-  void add(Uint8List data, int start, int end);
+  /// The next piece of the file's bytes; false when the extractor needs no
+  /// more of this file (the file is read no further once every extractor
+  /// on it said so).
+  bool add(Uint8List data, int start, int end);
 
-  /// Ends the file and gives its rows: (table, row) pairs for the
-  /// metadata tables; [created] is the time of the run (ISO 8601, UTC).
-  List<(MetaTableSpec, List<Object?>)> finish(String created);
+  /// Ends the file and writes what it found, in the batch's transaction
+  /// (or keeps it for [flush]).
+  void finish(ZxIndexSink sink);
+
+  /// Writes what [finish] kept, at the end of each batch.
+  void flush(ZxIndexSink sink) {}
+
+  /// Forgets everything the extractor wrote, in [t]: on `-mreindex` and
+  /// when the version of the extractor changed.
+  void reset(ZxWriteTxn t) {}
+}
+
+/// Where an extractor writes: the batch's transaction, its metadata
+/// tables, and the time of the run (ISO 8601, UTC).
+class ZxIndexSink {
+  final ZxWriteTxn txn;
+  final ZxMetaDb meta;
+  final String created;
+  ZxIndexSink(this.txn, this.meta, this.created);
 }
 
 /// SHA-1 of every file, as a zx_fingerprints row (algorithm 'sha1', the
@@ -71,21 +92,20 @@ class ZxSha1Extractor extends ZxExtractor {
   }
 
   @override
-  void add(Uint8List data, int start, int end) =>
-      _h.update(data, start, end - start);
+  bool add(Uint8List data, int start, int end) {
+    _h.update(data, start, end - start);
+    return true;
+  }
 
   @override
-  List<(MetaTableSpec, List<Object?>)> finish(String created) => [
-        (
-          ZxMetaSchema.fingerprints,
-          [_sha!, algorithm, _h.digest(), 'zx', created]
-        )
-      ];
+  void finish(ZxIndexSink sink) => sink.meta.put(ZxMetaSchema.fingerprints,
+      [_sha!, algorithm, _h.digest(), 'zx', sink.created]);
 }
 
 /// The extractors zx knows, by id.
 final Map<String, ZxExtractor Function()> zxExtractors = {
   'sha1': ZxSha1Extractor.new,
+  'text': ZxTextExtractor.new,
 };
 
 /// What one extractor has covered (`zx index -mstatus`).
@@ -186,20 +206,28 @@ class ZxContentIndexer {
     final st = status(snap);
     final latest = contentGeneration(archive);
 
-    if (reindex) {
+    // a reindex, or an extractor of another version, starts from nothing
+    final restart = [
+      for (final x in extractors)
+        if (reindex || (st[x.id] != null && st[x.id]!.version != x.version)) x
+    ];
+    if (restart.isNotEmpty) {
       db.transaction((t) {
         final done = t.tree(doneTree);
-        for (final x in extractors) {
+        for (final x in restart) {
           if (done != null) {
             final from = encodeKey([x.id]);
             done.deleteRange(from: from, to: prefixEnd(from));
           }
           t.tree(stateTree)?.delete(encodeKey([x.id]));
+          x.reset(t);
         }
       },
           comment:
-              'content index: reindex ${extractors.map((x) => x.id).join(',')}');
-      st.clear();
+              'content index: reindex ${restart.map((x) => x.id).join(',')}');
+      for (final x in restart) {
+        st.remove(x.id);
+      }
     }
 
     // From which generation each extractor must look (0: every one).
@@ -266,65 +294,94 @@ class ZxContentIndexer {
             : (st[x.id]!.files, st[x.id]!.bytes, st[x.id]!.failed),
     };
     final buf = Uint8List(1 << 20);
+    final blocks = _Blocks(archive.reader);
     var i = 0;
     while (i < list.length) {
-      // one batch: read, then commit the rows and the done marks together
+      // one batch, one transaction: each file is read and its rows written
+      // at once (nothing of a batch waits in memory), then the done marks
+      // and the state
       final created = now().toUtc().toIso8601String();
-      final batch = <(_Work, String?)>[];
-      var bFiles = 0, bBytes = 0;
-      final rows = <(MetaTableSpec, List<Object?>)>[];
-      while (i < list.length && bFiles < batchFiles && bBytes < batchBytes) {
-        final w = list[i++];
-        String? error;
-        try {
-          for (final x in w.want) {
-            x.begin(w.sha, w.entry.path, w.entry.size);
-          }
-          final s = ZxEntryStream(archive.reader, w.view.index, w.entry);
-          while (true) {
-            final n = s.read(buf, 0, buf.length);
-            if (n <= 0) break;
-            for (final x in w.want) {
-              x.add(buf, 0, n);
-            }
-          }
-          final got = [for (final x in w.want) ...x.finish(created)];
-          rows.addAll(got);
-        } catch (e) {
-          error = '${w.entry.path}: $e';
-        }
-        batch.add((w, error));
-        bFiles++;
-        bBytes += w.entry.size;
-        files++;
-        bytes += w.entry.size;
-        if (error != null) {
-          failed++;
-          if (errors.length < 100) errors.add(error);
-        }
-        onProgress?.call(ZxIndexProgress(
-            files, list.length, bytes, totalBytes, failed, w.entry.path));
-      }
-      final last = i >= list.length;
       db.transaction((t) {
         final meta = ZxMetaDb(t);
+        final sink = ZxIndexSink(t, meta, created);
+        final done = t.tree(doneTree) ?? t.createTree(doneTree);
+        var bFiles = 0, bBytes = 0;
         meta.batch(() {
-          for (final (spec, row) in rows) {
-            meta.put(spec, row);
+          while (
+              i < list.length && bFiles < batchFiles && bBytes < batchBytes) {
+            final w = list[i++];
+            String? error;
+            try {
+              for (final x in w.want) {
+                x.begin(w.sha, w.entry.path, w.entry.size);
+              }
+              final more = List<bool>.filled(w.want.length, true);
+              // false once no extractor wants more of the file
+              bool feed(Uint8List data, int start, int end) {
+                var any = false;
+                for (var k = 0; k < w.want.length; k++) {
+                  if (more[k]) more[k] = w.want[k].add(data, start, end);
+                  any = any || more[k];
+                }
+                return any;
+              }
+
+              final e = w.entry;
+              if (e.sparse == null) {
+                // straight from the decoded blocks, the last one kept: the
+                // files of a solid block are next to each other in [list]
+                final x = e.extents;
+                for (var j = 0; j + 2 < x.length; j += 3) {
+                  if (x[j + 2] == 0) continue;
+                  final data = blocks.read(w.view.index, x[j]);
+                  var p = x[j + 1];
+                  final end = p + x[j + 2];
+                  var go = true;
+                  while (p < end && go) {
+                    final q = end - p > buf.length ? p + buf.length : end;
+                    go = feed(data, p, q);
+                    p = q;
+                  }
+                  if (!go) break;
+                }
+              } else {
+                final s = ZxEntryStream(archive.reader, w.view.index, e);
+                while (true) {
+                  final n = s.read(buf, 0, buf.length);
+                  if (n <= 0 || !feed(buf, 0, n)) break;
+                }
+              }
+              for (final x in w.want) {
+                x.finish(sink);
+              }
+            } catch (e) {
+              error = '${w.entry.path}: $e';
+            }
+            for (final x in w.want) {
+              final c = counts[x.id]!;
+              counts[x.id] = error == null
+                  ? (c.$1 + 1, c.$2 + w.entry.size, c.$3)
+                  : (c.$1, c.$2, c.$3 + 1);
+              if (error == null) {
+                done.put(encodeKey([x.id, w.sha]), encodeRecord([x.version]));
+              }
+            }
+            bFiles++;
+            bBytes += w.entry.size;
+            files++;
+            bytes += w.entry.size;
+            if (error != null) {
+              failed++;
+              if (errors.length < 100) errors.add(error);
+            }
+            onProgress?.call(ZxIndexProgress(
+                files, list.length, bytes, totalBytes, failed, w.entry.path));
           }
         });
-        final done = t.tree(doneTree) ?? t.createTree(doneTree);
-        for (final (w, error) in batch) {
-          for (final x in w.want) {
-            final c = counts[x.id]!;
-            counts[x.id] = error == null
-                ? (c.$1 + 1, c.$2 + w.entry.size, c.$3)
-                : (c.$1, c.$2, c.$3 + 1);
-            if (error == null) {
-              done.put(encodeKey([x.id, w.sha]), encodeRecord([x.version]));
-            }
-          }
+        for (final x in extractors) {
+          x.flush(sink);
         }
+        final last = i >= list.length;
         for (final x in extractors) {
           final c = counts[x.id]!;
           // the generation is covered only when the run got to the end
@@ -352,6 +409,25 @@ class ZxContentIndexer {
       }
     }
     return ZxIndexResult(files, bytes, failed, commits, skipped.length, errors);
+  }
+}
+
+/// Decoded blocks, the last one kept (by where it is in the archive, as
+/// the block numbers of two generations differ).
+class _Blocks {
+  final ZxArchiveReader reader;
+  _Blocks(this.reader);
+  int _volume = -1, _offset = -1;
+  Uint8List? _data;
+
+  Uint8List read(ZxIndex idx, int n) {
+    final ref = idx.blocks[n];
+    if (ref.volume != _volume || ref.offset != _offset || _data == null) {
+      _data = reader.readBlock(idx, n);
+      _volume = ref.volume;
+      _offset = ref.offset;
+    }
+    return _data!;
   }
 }
 

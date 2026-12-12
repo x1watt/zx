@@ -131,8 +131,19 @@ zx a -mindex=all photos.zx new/             # computed while adding (no second r
   `content:word`, `name:`, `tag:`).
 - **Phrases** (owner, 2026-12-12): the `content` field keeps word
   positions, so `"digital voice"` finds the words next to each other, in
-  that order. Positions make that field's postings about 1.5 to 2 times
-  larger; measured in section 7. Stemming stays English only for now.
+  that order. Stemming stays English only for now.
+- **As built (phase 2)**: the text is an index of its own
+  (`content_text.dart`), not a field of the metadata index, which keeps
+  no positions; `name:`/`tag:` with content words in one query comes
+  later. Measured on the zx sources (15 MiB of text, 812 files, n5):
+  3 s, 4.1 MB in the archive (LZ4 pages; 8.5 MB compressed archive). The
+  positions are about two thirds of that, not the 1.5 to 2 times first
+  guessed: one position per word of the text. Smaller options to weigh:
+  words without positions, phrases checked by reading the candidate files
+  at query time (about a quarter of the size); and coding the index pages
+  with the strong codec at compaction (VACUUM gets about 2.8 MB, but it
+  keeps only the last generation; `-mcompact` keeps the pages as they
+  are).
 
 ## 5. Images
 
@@ -301,7 +312,7 @@ the archives are used on), under the 2 GB build limit:
 | Phase | Content | Done when |
 |---|---|---|
 | 1 (done 2026-12-12) | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx search -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
-| 2 | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
+| 2 (done 2026-12-12) | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
 | 3 | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
 | 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
 | 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (region hashes) | the crop fixtures found at good, not at normal |

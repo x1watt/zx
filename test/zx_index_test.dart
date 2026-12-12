@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 import 'package:zx/src/cli/main.dart';
 import 'package:zx/src/crypto/sha1.dart';
 import 'package:zx/src/db/index/content_index.dart';
+import 'package:zx/src/db/index/content_text.dart';
 import 'package:zx/src/db/meta/meta_store.dart';
 import 'package:zx/src/db/system/archive_view.dart';
 import 'package:zx/src/db/zxdb.dart';
@@ -65,7 +66,7 @@ void main() {
     final before = File(arc).readAsBytesSync();
     var r = await zx(['index', arc, '-mstatus']);
     expect(r.out, contains('sha1: not indexed'));
-    r = await zx(['index', arc]);
+    r = await zx(['index', arc, '-mindex=sha1']);
     expect(r.code, 0, reason: '$r');
     // a.txt and sub/copy.txt are one content
     expect(r.out, contains('sha1: 4 files'));
@@ -81,7 +82,7 @@ void main() {
     expect(r.out, contains('up to date'));
     // nothing new: nothing read, no generation written
     final len = File(arc).lengthSync();
-    r = await zx(['index', arc]);
+    r = await zx(['index', arc, '-mindex=sha1']);
     expect(r.out, contains('0 files'));
     expect(File(arc).lengthSync(), len);
   });
@@ -213,5 +214,100 @@ void main() {
     r = await zx(['index', last.last]);
     expect(r.code, 1, reason: '$r');
     expect(r.err, contains('multi-volume'));
+  });
+
+  group('text', () {
+    setUp(() async {
+      write('notes/radio.txt',
+          utf8.encode('Digital voice on the two metre band. Voice digital.'));
+      write(
+          'notes/page.html',
+          utf8.encode(
+              '<html><head><style>p{color:red}</style><script>var hidden=1;'
+              '</script></head><body><p>Caf&eacute; &amp; '
+              'antenna&#8209;tuning <b>notes</b></p></body></html>'));
+      final u16 = <int>[0xff, 0xfe];
+      for (final c in 'Ação em português'.codeUnits) {
+        u16.addAll([c & 255, c >> 8]);
+      }
+      write('notes/utf16.txt', u16);
+      write('notes/latin1.txt', latin1.encode('Informação útil'));
+      write('notes/blob.dat', utf8.encode('digital voice inside a .dat'));
+      write('notes/nul.txt', [...utf8.encode('digital voice'), 0, 1, 2]);
+      await zx(['u', arc, src]);
+      final r = await zx(['index', arc, '-mindex=text']);
+      expect(r.code, 0, reason: '$r');
+    });
+
+    Future<List<String>> find(String q) async {
+      final r = await zx(['search', arc, '-text=$q', '-json']);
+      expect(r.code, anyOf(0, 1), reason: '$r');
+      return [
+        for (final l in LineSplitter.split(r.out))
+          jsonDecode(l)['path'] as String
+      ]..sort();
+    }
+
+    test('words and phrases', () async {
+      expect(await find('digital voice'), ['src/notes/radio.txt']);
+      expect(await find('"digital voice"'), ['src/notes/radio.txt']);
+      // the words are there, but never in this order, side by side
+      expect(await find('"band digital"'), isEmpty);
+      expect(await find('"voice digital"'), ['src/notes/radio.txt']);
+      expect(await find('"two metre band"'), ['src/notes/radio.txt']);
+      expect(await find('"metre ban*"'), ['src/notes/radio.txt']);
+    });
+
+    test('markup, encodings, and what is not text', () async {
+      expect(await find('cafe antenna tuning'), ['src/notes/page.html']);
+      expect(await find('hidden'), isEmpty); // in a script
+      expect(await find('color'), isEmpty); // in a style
+      expect(await find('acao portugues'), ['src/notes/utf16.txt']);
+      expect(await find('informacao'), ['src/notes/latin1.txt']);
+      // .dat is never read; NUL bytes make a file binary
+      expect(await find('inside'), isEmpty);
+      expect((await find('digital')), ['src/notes/radio.txt']);
+    });
+
+    test('OR, NOT and prefixes', () async {
+      expect(await find('cafe OR informacao'),
+          ['src/notes/latin1.txt', 'src/notes/page.html']);
+      expect(await find('line -extra'),
+          ['src/a.txt', 'src/c.txt', 'src/sub/copy.txt']);
+      expect(await find('inform*'), ['src/notes/latin1.txt']);
+    });
+
+    test('ranking; a content is indexed once', () {
+      final db = ZxDatabase.open(arc);
+      try {
+        final sha1 = Uint8List.fromList(List.filled(32, 1));
+        final sha2 = Uint8List.fromList(List.filled(32, 2));
+        db.transaction((t) {
+          final b = ZxTextBatch();
+          ZxContentText.put(t, b, sha1, ['radio', 'radio', 'radio', 'x']);
+          ZxContentText.put(t, b, sha2, ['radio', 'a', 'b', 'c']);
+          ZxContentText.put(t, b, sha2, ['other']);
+          b.flush(t);
+        });
+        final s = db.readSnapshot();
+        final hits = ZxContentText.search(s, 'radio');
+        expect(hits.map((h) => h.sha256.first), [1, 2]);
+        expect(ZxContentText.search(s, 'other'), isEmpty);
+      } finally {
+        db.close();
+      }
+    });
+
+    test('-mreindex rebuilds the text index; search without one says so',
+        () async {
+      var r = await zx(['index', arc, '-mindex=text', '-mreindex']);
+      expect(r.code, 0, reason: '$r');
+      expect(await find('"digital voice"'), ['src/notes/radio.txt']);
+      final other = '${tmp.path}/b.zx';
+      await zx(['a', other, '$src/notes']);
+      r = await zx(['search', other, '-text=digital']);
+      expect(r.code, 1);
+      expect(r.err, contains('no text index'));
+    });
   });
 }

@@ -379,7 +379,8 @@ names (plan and later phases: docs/plan-find.md). Every archive can be
 searched by SHA-256 and by similar bytes (TLSH), which are in its Index.
 More needs the archive's **content index**, which is never made unless
 asked, because it makes the archive larger: `zx index` computes it, now
-the SHA-1 of every file, into the archive's database. It reads only the
+the SHA-1 of every file (`sha1`) and the words of text files with their
+positions (`text`), into the archive's database. It reads only the
 content not indexed yet (a content stored twice is read once, and a
 second run reads only what later updates added), commits a batch at a
 time (an interrupted run keeps its batches), and rewrites no data: each
@@ -388,7 +389,7 @@ database, so `zx index` refuses it with a warning and `zx search` finds
 files in it by SHA-256 and TLSH only.
 
 ```sh
-zx index photos.zx                       # every index, what is missing (now: sha1)
+zx index photos.zx                       # every index, what is missing (sha1, text)
 zx index photos.zx -mindex=sha1          # only this one
 zx index photos.zx -mstatus              # what is indexed, and up to which generation
 zx index photos.zx -mreindex             # again from nothing
@@ -396,17 +397,33 @@ zx search photos.zx cat.jpg              # this file: exact copies, then similar
 zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
 zx search photos.zx -sha256=9f86d0...
 zx search photos.zx -like=report.pdf     # similar bytes (or -like=T1... a TLSH digest)
+zx search docs.zx '-text="digital voice"' # a phrase: these words, side by side
+zx search docs.zx '-text=antenna OR dipole -yagi inform*'
 zx search a.zx b.zx cat.jpg -json        # several archives, JSON lines
 zx search photos.zx cat.jpg -mversion=2026-09-01   # as of a date or generation
 ```
 
+The `text` index reads text files: UTF-8 (the default), UTF-16 with a
+BOM, Latin-1 when the bytes are not UTF-8, HTML and XML without their
+tags, scripts and styles; the first MiB of each file. Images, audio,
+video, archives and executables (by extension) and files with NUL bytes
+are not read. Words are lowercased with accents folded (`informacao`
+finds the accented word). `-text=` takes words (all of them), `"a
+phrase"`, `a OR b`, `-word` (not), `prefix*`; the best files come first
+(BM25). It costs: on the zx sources (15 MiB of text in 812 files) the
+index took 3 s and 4.1 MB, about half the compressed archive; positions
+(for phrases) are about two thirds of it. PDF, docx, odt and epub come
+later (docs/plan-find.md).
+
 A FILE is any argument that is not a .zx archive (`-file=` for a name
 that is one). The answer lists each match (`sha256`, `sha1`, `tlsh N`
 with the distance), the size, the generation that wrote the content and
-the path; `-n` (20) and `-mmaxdist` (100) bound the similar files. Exit
+the path; `-n` (20) bounds the similar files and the text matches,
+`-mmaxdist` (100) the TLSH distance. Exit
 code 0 when something was found, 1 when nothing, 2 on an error.
 
-From Dart: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor()])` and
+From Dart: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor(),
+ZxTextExtractor()])`, `ZxContentText.search(snapshot, query)` and
 `ZxContentIndexer.status` (`lib/src/db/index/content_index.dart`);
 `ZxMetaSchema.lookupFingerprint(snapshot, 'sha1', digest)` gives the
 contents with a fingerprint. In SQL the fingerprints are rows of

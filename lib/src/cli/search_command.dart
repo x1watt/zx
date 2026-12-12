@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import '../crypto/sha1.dart';
 import '../crypto/sha256.dart';
 import '../db/index/content_index.dart';
+import '../db/index/content_text.dart';
 import '../db/meta/meta_store.dart';
 import '../db/system/archive_view.dart';
 import '../db/system/sys_vtab.dart';
@@ -32,8 +33,11 @@ OPTIONS:
    -sha256=HEX     files with this SHA-256
    -sha1=HEX       files with this SHA-1 (needs zx index -mindex=sha1)
    -like=FILE|T1.. files with bytes similar to FILE, or to a TLSH digest
+   -text=QUERY     text files with these words (needs zx index
+                   -mindex=text): "a phrase", a OR b, -not, prefix*
    -file=FILE      the FILE query, for a name that is a .zx archive
-   -n=N            at most N similar files per archive (default 20)
+   -n=N            at most N similar files and N text matches per
+                   archive (default 20)
    -mmaxdist=N     similar files up to TLSH distance N (default 100)
    -mversion=G     search the archive as of generation G or a date
    -json           one JSON object per line
@@ -88,7 +92,7 @@ int runSearchCommand(List<String> args, CliIo io) {
     gStdErr.write(s);
   }
 
-  String? password, sha256Hex, sha1Hex, like, file, version;
+  String? password, sha256Hex, sha1Hex, like, file, version, textQuery;
   var n = 20, maxDist = 100;
   var json = false;
   final positional = <String>[];
@@ -105,6 +109,8 @@ int runSearchCommand(List<String> args, CliIo io) {
           sha1Hex = v;
         case 'like':
           like = v;
+        case 'text':
+          textQuery = v;
         case 'file':
           file = v;
         case 'n':
@@ -213,7 +219,10 @@ int runSearchCommand(List<String> args, CliIo io) {
       qSha1 ??= b;
       qTlsh ??= t;
     }
-    if (qSha256 == null && qSha1 == null && qTlsh == null) {
+    if (qSha256 == null &&
+        qSha1 == null &&
+        qTlsh == null &&
+        (textQuery == null || textQuery.trim().isEmpty)) {
       err('Error: nothing to search for\n$zxSearchUsage');
       return 2;
     }
@@ -274,6 +283,24 @@ int runSearchCommand(List<String> args, CliIo io) {
               for (final i in v.findBySha256(sha)) {
                 add(i, 'sha1');
               }
+            }
+          }
+        }
+        final tq = textQuery;
+        if (tq != null && tq.trim().isNotEmpty) {
+          final snap = db?.readSnapshot();
+          if (snap == null || ZxContentIndexer.status(snap)['text'] == null) {
+            notes.add(view.reader.volumes.multi
+                ? '$name: a multi-volume archive has no text index'
+                : '$name: no text index (zx index -mindex=text $name)');
+          } else {
+            var found = 0;
+            for (final m in ZxContentText.search(snap, tq, n: 1 << 30)) {
+              for (final i in v.findBySha256(m.sha256)) {
+                if (!seen.contains(i)) found++;
+                add(i, 'text');
+              }
+              if (found >= n) break;
             }
           }
         }

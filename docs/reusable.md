@@ -39,8 +39,10 @@ writing a new feature.
 
 | Code | Where | Reuse it for |
 |---|---|---|
-| `ZxExtractor`, `ZxContentIndexer.run` | `lib/src/db/index/content_index.dart` | Any fact computed from a file's bytes (text, image fingerprints, EXIF, tags): an extractor reads the bytes in pieces and returns metadata rows; the indexer finds what is not indexed yet, reads each content once in block order, commits in batches and resumes. Add the extractor to `zxExtractors`. |
+| `ZxExtractor`, `ZxContentIndexer.run` | `lib/src/db/index/content_index.dart` | Any fact computed from a file's bytes (text, image fingerprints, EXIF, tags): an extractor reads the bytes in pieces (and may stop early), writes its rows at finish or per batch at flush; the indexer finds what is not indexed yet, reads each content once straight from the decoded blocks in block order, commits in batches and resumes. Add the extractor to `zxExtractors`. |
 | `ZxContentIndexer.contentGeneration` | same | The last generation that wrote files, not counting database commits: what "up to date" means for anything derived from the files. |
+| `ZxContentText`, `ZxTextBatch` | `lib/src/db/index/content_text.dart` | A positional full-text index (phrases, OR, NOT, prefix, BM25) over documents that are only added: numbered documents, one key per term and batch. |
+| `ZxTextExtractor.decode` / `wordsOf` / `stripMarkup` / `looksBinary` | same | Bytes to text: BOM, UTF-8, UTF-16, Latin-1 fallback; HTML/XML to text with entities; the binary check. |
 | `ZxMetaSchema.lookupFingerprint` | `lib/src/db/meta/meta_store.dart` | The contents with a given fingerprint value (`zx_fp_lookup`, kept by every write of `zx_fingerprints`). |
 
 ## zxdb full-text search

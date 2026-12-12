@@ -346,7 +346,13 @@ SQL writes included), so `zx search -sha1=` is one prefix scan. The
 content index (`zx index`, docs/plan-find.md) adds trees
 `zx_index_state` (per extractor: version, last generation covered,
 counts) and `zx_index_done` ((extractor, sha256) to the version that read
-it), in `lib/src/db/index/content_index.dart`.
+it), in `lib/src/db/index/content_index.dart`. The text of files is a
+full-text index of its own, with word positions (phrases), in
+`content_index`'s sibling `content_text.dart`: `zx_text_post` (term, first
+document number) to the postings of a batch, `zx_text_docs` (sha256 to
+the document number), `zx_text_ids` (number to sha256 and length),
+`zx_text_stats`. Documents are only added (a content's text never
+changes); a new extractor version rebuilds the index.
 
 ### 10.4 Full-text index
 
