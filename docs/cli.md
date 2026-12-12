@@ -397,8 +397,9 @@ zx search photos.zx cat.jpg              # this file: exact copies, then similar
 zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
 zx search photos.zx -sha256=9f86d0...
 zx search photos.zx -like=report.pdf     # similar bytes (or -like=T1... a TLSH digest)
-zx search docs.zx '-text="digital voice"' # a phrase: these words, side by side
-zx search docs.zx '-text=antenna OR dipole -yagi inform*'
+zx search docs.zx radio antenna          # files with both words (names and text)
+zx search docs.zx "digital voice"        # these words, together, in order
+zx search docs.zx radio OR antenna       # either word
 zx search a.zx b.zx cat.jpg -json        # several archives, JSON lines
 zx search photos.zx cat.jpg -mversion=2026-09-01   # as of a date or generation
 ```
@@ -408,16 +409,18 @@ BOM, Latin-1 when the bytes are not UTF-8, HTML and XML without their
 tags, scripts and styles; the first MiB of each file. Images, audio,
 video, archives and executables (by extension) and files with NUL bytes
 are not read. Words are lowercased with accents folded (`informacao`
-finds the accented word). `-text=` takes words (all of them), `"a
-phrase"`, `a OR b`, `-word` (not), `prefix*`; the best files come first
-(BM25). It costs: on the zx sources (15 MiB of text in 812 files) the
+finds the accented word). Words are typed after the archive, as in a web
+search: all of them must be there, `"words in quotes"` must be together
+and in that order, `OR` between two words takes either. They are also
+looked for in the file names, with or without an index; the files whose
+name matches come first, then the best text matches (BM25). It costs: on the zx sources (15 MiB of text in 812 files) the
 index took 3 s and 4.1 MB, about half the compressed archive; positions
 (for phrases) are about two thirds of it. PDF, docx, odt and epub come
 later (docs/plan-find.md).
 
-A FILE is any argument that is not a .zx archive (`-file=` for a name
-that is one). The answer lists each match (`sha256`, `sha1`, `tlsh N`
-with the distance), the size, the generation that wrote the content and
+A FILE is an argument that is a file on disk but not a .zx archive
+(`-file=` for a name that is one); any other argument is a word. The answer lists each match (`name`, `text`, `sha256`,
+`sha1`, `tlsh N` with the distance), the size, the generation that wrote the content and
 the path; `-n` (20) bounds the similar files and the text matches,
 `-mmaxdist` (100) the TLSH distance. Exit
 code 0 when something was found, 1 when nothing, 2 on an error.

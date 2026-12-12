@@ -217,6 +217,7 @@ zx seal -full book.zx                     # who signed what; was it changed?
 # Finding files by content
 zx index photos.zx                        # SHA-1 of every file, for search
 zx search photos.zx cat.jpg               # is this file in the archive?
+zx search docs.zx "digital voice"         # words in names and inside files
 
 # The README of an archive
 zx readme project.zx                      # the README.md at its top

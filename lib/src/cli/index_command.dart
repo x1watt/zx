@@ -23,7 +23,7 @@ OPTIONS:
    -mindex=LIST   what to index, comma separated (default all):
                     sha1   the SHA-1 of every file
                     text   the words of text files (UTF-8/16, Latin-1,
-                           HTML, XML; the first MiB), for -text= phrases
+                           HTML, XML; the first MiB), to search words
    -mreindex      index again from nothing
    -mstatus       show what is indexed, read nothing
    -p{Password}   password of an encrypted archive

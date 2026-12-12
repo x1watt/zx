@@ -253,16 +253,20 @@ an exact scan (32 bytes a hash, 32 XOR-popcount operations) stays as the
 ## 6. Searching: `zx search`, the library and SQL
 
 ```sh
-zx search photos.zx -sha1=2fd4e1c6...         # exact, by SHA-1
-zx search photos.zx -sha256=9f86d0...         # exact, by SHA-256
+zx search notes.zx antenna dipole             # both words, in names and inside files
+zx search notes.zx "digital voice"            # together and in order, as on the web
+zx search notes.zx antenna OR dipole          # either
 zx search photos.zx cat.jpg                   # this file: exact copies, then
                                             # similar bytes, then the same picture
-zx search photos.zx -image=cat.jpg -n20 -mmaxdist=40 -mrotate
-zx search photos.zx -like=report.pdf          # TLSH
-zx search notes.zx -text="antenna OR dipole -draft"
 zx search backups/*.zx cat.jpg                # several archives at once
-zx search photos.zx cat.jpg -mversion=2026-09-01 -json
+zx search photos.zx -sha1=2fd4e1c6...         # for scripts: by a hash
 ```
+
+- **Made for people** (owner, 2026-12-12): words are typed after the
+  archive, as in a web search, with quotes for a phrase; a file on disk is
+  looked for as it is. Switches are only for the rare cases (a hash, a
+  TLSH digest, `-n`, `-mversion`, `-json`); the image search needs none:
+  a picture given as the file finds the same picture.
 
 - The answer lists, per hit: archive, path, generation that wrote it,
   size, how it matched (`sha256`, `sha1`, `tlsh 23`, `image 12`, `text

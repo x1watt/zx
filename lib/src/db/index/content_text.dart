@@ -234,6 +234,30 @@ abstract final class ZxContentText {
     return out;
   }
 
+  /// Whether the words [tokens] (in order, as ftsTokenize gives them)
+  /// match [query]: a file name against the words looked for.
+  static bool matches(String query, List<String> tokens) {
+    final clauses = _parse(query);
+    if (clauses.where((c) => !c.negated).isEmpty) return false;
+    bool atom(_Atom a) {
+      final n = a.words.length;
+      for (var i = 0; i + n <= tokens.length; i++) {
+        var ok = true;
+        for (var k = 0; k < n && ok; k++) {
+          final t = tokens[i + k], w = a.words[k];
+          ok = a.prefix && k == n - 1 ? t.startsWith(w) : t == w;
+        }
+        if (ok) return true;
+      }
+      return false;
+    }
+
+    for (final c in clauses) {
+      if (c.atoms.any(atom) == c.negated) return false;
+    }
+    return true;
+  }
+
   /// The postings of [word] (or of every term starting with it): doc ->
   /// positions (sorted).
   static Map<int, List<int>> _postings(ZxTree post, String word,

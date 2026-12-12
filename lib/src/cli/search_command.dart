@@ -11,12 +11,14 @@ import 'dart:typed_data';
 import '../crypto/sha1.dart';
 import '../crypto/sha256.dart';
 import '../db/index/content_index.dart';
+import '../db/fts_text.dart' show ftsTokenize;
 import '../db/index/content_text.dart';
 import '../db/meta/meta_store.dart';
 import '../db/system/archive_view.dart';
 import '../db/system/sys_vtab.dart';
 import '../db/system/tlsh_index.dart';
 import '../db/zxdb.dart';
+import '../format/zx/zx_format.dart' show ZxKind;
 import '../format/zx/zx_reader.dart' show ZxNeedPasswordException;
 import '../host/io.dart';
 import '../io/streams.dart';
@@ -25,18 +27,19 @@ import 'globals.dart';
 import 'std_stream.dart';
 
 const String zxSearchUsage = '''
-Usage: zx search [OPTIONS] ARCHIVE... [FILE]
-Finds files in .zx archives by their content. A FILE (any argument that
-is not a .zx archive) is looked for as it is: its exact copies, then the
-files with similar bytes.
-OPTIONS:
+Usage: zx search ARCHIVE... WORDS | FILE
+  zx search docs.zx radio antenna        files with both words
+  zx search docs.zx "digital voice"      these words, together, in order
+  zx search docs.zx radio OR antenna     either word
+  zx search photos.zx cat.jpg            this file: copies, then similar
+Words are found in file names, and inside text files once the archive
+has a text index (zx index docs.zx). Case and accents do not matter.
+More options:
    -sha256=HEX     files with this SHA-256
-   -sha1=HEX       files with this SHA-1 (needs zx index -mindex=sha1)
-   -like=FILE|T1.. files with bytes similar to FILE, or to a TLSH digest
-   -text=QUERY     text files with these words (needs zx index
-                   -mindex=text): "a phrase", a OR b, -not, prefix*
-   -file=FILE      the FILE query, for a name that is a .zx archive
-   -n=N            at most N similar files and N text matches per
+   -sha1=HEX       files with this SHA-1 (needs zx index)
+   -like=FILE      files with bytes similar to FILE (or a TLSH digest)
+   -file=FILE      the FILE, when its name is also a .zx archive
+   -n=N            at most N similar files and N word matches per
                    archive (default 20)
    -mmaxdist=N     similar files up to TLSH distance N (default 100)
    -mversion=G     search the archive as of generation G or a date
@@ -92,7 +95,8 @@ int runSearchCommand(List<String> args, CliIo io) {
     gStdErr.write(s);
   }
 
-  String? password, sha256Hex, sha1Hex, like, file, version, textQuery;
+  String? password, sha256Hex, sha1Hex, like, file, version;
+  final words = <String>[];
   var n = 20, maxDist = 100;
   var json = false;
   final positional = <String>[];
@@ -109,8 +113,6 @@ int runSearchCommand(List<String> args, CliIo io) {
           sha1Hex = v;
         case 'like':
           like = v;
-        case 'text':
-          textQuery = v;
         case 'file':
           file = v;
         case 'n':
@@ -164,14 +166,14 @@ int runSearchCommand(List<String> args, CliIo io) {
       }
       if (v != null) {
         archives.add((p, v));
-      } else if (file == null) {
+      } else if (file == null && File(abs(p)).existsSync()) {
         file = p;
       } else {
-        err('Error: $p is not a .zx archive, and $file is the file looked '
-            'for\n');
-        return 2;
+        // a word, or "words in quotes" (one argument with spaces): a phrase
+        words.add(p.contains('"') || !p.contains(RegExp(r'\s')) ? p : '"$p"');
       }
     }
+    final textQuery = words.isEmpty ? null : words.join(' ');
     if (archives.isEmpty) {
       err('Error: no .zx archive given\n$zxSearchUsage');
       return 2;
@@ -275,7 +277,7 @@ int runSearchCommand(List<String> args, CliIo io) {
             if (sha1Hex != null) {
               notes.add(view.reader.volumes.multi
                   ? '$name: a multi-volume archive has no SHA-1 index'
-                  : '$name: no SHA-1 index (zx index -mindex=sha1 $name)');
+                  : '$name: no SHA-1 index (zx index $name)');
             }
           } else {
             for (final sha in ZxMetaSchema.lookupFingerprint(
@@ -288,11 +290,23 @@ int runSearchCommand(List<String> args, CliIo io) {
         }
         final tq = textQuery;
         if (tq != null && tq.trim().isNotEmpty) {
+          // file names first, then the words inside files
+          var named = 0;
+          for (var i = 0; i < v.entries.length && named < n; i++) {
+            final e = v.entries[i];
+            if (e.kind != ZxKind.file) continue;
+            if (ZxContentText.matches(tq, ftsTokenize(e.path))) {
+              add(i, 'name');
+              named++;
+            }
+          }
           final snap = db?.readSnapshot();
           if (snap == null || ZxContentIndexer.status(snap)['text'] == null) {
             notes.add(view.reader.volumes.multi
-                ? '$name: a multi-volume archive has no text index'
-                : '$name: no text index (zx index -mindex=text $name)');
+                ? '$name: only file names were searched (a multi-volume '
+                    'archive has no text index)'
+                : '$name: only file names were searched; to search inside '
+                    'the files: zx index $name');
           } else {
             var found = 0;
             for (final m in ZxContentText.search(snap, tq, n: 1 << 30)) {

@@ -239,8 +239,12 @@ void main() {
       expect(r.code, 0, reason: '$r');
     });
 
+    // [q] as typed in a shell: "quoted words" are one argument
     Future<List<String>> find(String q) async {
-      final r = await zx(['search', arc, '-text=$q', '-json']);
+      final args = [
+        for (final m in RegExp(r'"([^"]*)"|(\S+)').allMatches(q)) m[1] ?? m[2]!
+      ];
+      final r = await zx(['search', arc, ...args, '-json']);
       expect(r.code, anyOf(0, 1), reason: '$r');
       return [
         for (final l in LineSplitter.split(r.out))
@@ -269,11 +273,18 @@ void main() {
       expect((await find('digital')), ['src/notes/radio.txt']);
     });
 
-    test('OR, NOT and prefixes', () async {
+    test('file names, and a phrase in a name', () async {
+      expect(await find('page'), ['src/notes/page.html']);
+      expect(await find('"notes radio"'), ['src/notes/radio.txt']);
+      expect(await find('"radio notes"'), isEmpty);
+      // found by its name and its words: listed once
+      expect(await find('radio'), ['src/notes/radio.txt']);
+    });
+
+    test('OR and prefixes', () async {
       expect(await find('cafe OR informacao'),
           ['src/notes/latin1.txt', 'src/notes/page.html']);
-      expect(await find('line -extra'),
-          ['src/a.txt', 'src/c.txt', 'src/sub/copy.txt']);
+      expect(await find('extra'), ['src/b.txt']);
       expect(await find('inform*'), ['src/notes/latin1.txt']);
     });
 
@@ -305,9 +316,13 @@ void main() {
       expect(await find('"digital voice"'), ['src/notes/radio.txt']);
       final other = '${tmp.path}/b.zx';
       await zx(['a', other, '$src/notes']);
-      r = await zx(['search', other, '-text=digital']);
+      r = await zx(['search', other, 'digital']);
       expect(r.code, 1);
-      expect(r.err, contains('no text index'));
+      expect(r.err, contains('only file names were searched'));
+      // names are searched without an index
+      r = await zx(['search', other, 'radio', '-json']);
+      expect(r.code, 0, reason: '$r');
+      expect(jsonDecode(r.out.trim())['match'], 'name');
     });
   });
 }
