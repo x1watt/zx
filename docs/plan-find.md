@@ -163,9 +163,51 @@ Its 8 **dihedral variants** (rotations by 90 degrees and mirrors) come
 from the same DCT almost for free, so `-mrotate` finds a picture turned
 sideways or flipped, by querying 8 hashes instead of one.
 
-Crops and pictures inside other pictures are left for later (section 9):
-they need feature points, ten to a hundred times the cost, and are a
-different question ("contains") from "the same picture".
+PDQ alone is the first of three levels (below): the others add what PDQ
+misses, crops and pictures inside other pictures, at a cost the person
+chooses knowingly.
+
+### Three levels: normal, good, best
+
+The person picks how much an image search should find, and pays for it
+in archive size and indexing time. Each level includes the one before,
+so a search can always use the lower levels.
+
+| | **normal** | **good** | **best** |
+|---|---|---|---|
+| What is kept | PDQ of the whole picture | PDQ of the whole picture, its centre and its 4 quarters (6 hashes) | normal + about 500 feature points (ORB corners) |
+| Finds | the same picture at any format, size, resolution or compression, brightness changes, light blur; turned by 90 degrees or mirrored (`-mrotate`) | also moderate crops (up to about half cut away), a picture enlarged inside a frame or a border, a screenshot of a photo | also strong crops, rotation at any angle, text or logos on top, a picture inside a collage or a larger photo |
+| Misses | crops beyond a few % of the edges, pictures inside others | strong crops, small pictures inside large ones, rotation at other angles | heavily edited or redrawn pictures |
+| Size per picture | 32 bytes | about 200 bytes | about 16 KB (500 times normal) |
+| Index for 100,000 photos | about 6 MB | about 30 MB | about 1.6 GB |
+| Indexing time | 1x (a reduced decode, one small DCT) | about 1.5x (one decode, six small DCTs) | 10 to 50x (a near full resolution decode, corner detection) |
+| A search | under 1 ms | a few ms | tens to hundreds of ms |
+| Memory while indexing | small (the reduced image) | small | the full grey image, up to about 50 MB for a 50 MP photo |
+
+The sizes and times are estimates to be replaced by the measures of
+section 7, and `zx index -mstatus` and the end of every `zx index` print
+the real figures for that archive (pictures, index size, time).
+
+Command line:
+
+```sh
+zx index -mindex=image photos.zx          # normal (the default level)
+zx index -mindex=image:good photos.zx     # adds the region hashes
+zx index -mindex=image:best photos.zx     # adds feature points
+zx search photos.zx -image=cat.jpg        # uses the best level indexed
+zx search photos.zx -image=cat.jpg -mlevel=normal   # faster, whole pictures only
+```
+
+- Going up a level adds only what is missing (good adds the 5 region
+  hashes to the normal ones already there). Going down (`-mlevel=normal`
+  on `zx index`) removes the extra rows and frees their space at the next
+  compaction.
+- Before indexing at `best`, `zx index` prints the estimate for this
+  archive (pictures, expected index size and time) and asks to go on;
+  `-y` skips the question.
+- `zx search` reports at which level each hit matched (`image 12`,
+  `image region 18`, `image points 64%`), so a person sees why a picture
+  was found.
 
 ### Decoding, in pure Dart
 
@@ -244,9 +286,11 @@ the archives are used on), under the 2 GB build limit:
   The decoders against reference decodes of a fixture set.
 - **Image matching**: one fixture set of photos, each written as JPEG at
   qualities 95/75/40, PNG, GIF, WebP, at full size, half, 512 px and
-  thumbnail, plus rotations and mirrors, and unrelated photos. Report
-  recall (same picture found) and false matches against `-mmaxdist`,
-  to pick the default threshold.
+  thumbnail, plus rotations and mirrors, crops of 10, 25 and 50%, the
+  picture inside a frame and inside a collage, and unrelated photos.
+  Report, per level, recall (same picture found) and false matches
+  against `-mmaxdist`, to pick each level's threshold and to fill the
+  level table with measured figures.
 - **Cost**: files per second and MiB per second of `zx index` per
   extractor, peak memory, database growth per 10k files; query time for
   each kind at 10k and 1M files (synthetic hashes, as the TLSH bench).
@@ -258,10 +302,11 @@ the archives are used on), under the 2 GB build limit:
 |---|---|---|
 | 1 | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx search -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
 | 2 | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
-| 3 | PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
+| 3 | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
 | 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
-| 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`) | |
+| 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (region hashes) | the crop fixtures found at good, not at normal |
 | 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |
+| 7 | image level **best**: ORB feature points, their index, the size and time estimate before indexing | collage and strong crop fixtures found; size and time printed match the measures |
 
 ## 9. Decisions (owner, 2026-12-12)
 
@@ -269,24 +314,6 @@ the archives are used on), under the 2 GB build limit:
    search there by SHA-256 and TLSH only.
 2. Fingerprints are optional: only with `-mindex` or `zx index`, never by
    default, on new and existing archives alike.
-3. Crops: open, see below.
+3. Image search has three levels, normal, good and best (section 5), each with its cost said before and after indexing.
 4. Phrase search: yes, with positions in the `content` field.
 5. The command is `zx search`.
-
-### Open: crops and "picture inside a picture"
-
-PDQ finds the same whole picture. A crop that removes more than a few
-percent of the edges, or a photo pasted into a larger one, changes the
-hash too much. Two ways to catch those, with their costs per image
-against PDQ's 32 bytes:
-
-| | Finds | Index size per image | Indexing time | Search |
-|---|---|---|---|---|
-| PDQ alone | same picture, any size or format | 32 B | 1x | Hamming bands, under 1 ms |
-| PDQ of regions (the centre and 4 quarters, plus the whole: 6 hashes) | moderate crops (a quarter to half cut away), a picture enlarged inside a frame | about 200 B | about 1.5x (one decode, six small DCTs) | the same index, 6 probes: still a few ms |
-| feature points (ORB: ~500 corners of 32 B each) | strong crops, rotations at any angle, overlays, a picture inside a collage | about 16 KB (500x) | 10 to 50x (a near full resolution decode) | a nearest-neighbour index over millions of descriptors: hundreds of MB of index for 100k photos, tens to hundreds of ms a query |
-
-Recommendation: PDQ alone in phase 3, region hashes as a later option
-(`-mindex=image:regions`) since they reuse everything; feature points
-only if a real need shows up, because their size and time are of a
-different order.
