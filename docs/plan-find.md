@@ -163,7 +163,7 @@ Its 8 **dihedral variants** (rotations by 90 degrees and mirrors) come
 from the same DCT almost for free, so `-mrotate` finds a picture turned
 sideways or flipped, by querying 8 hashes instead of one.
 
-Crops and pictures inside other pictures are left for later (question 3):
+Crops and pictures inside other pictures are left for later (section 9):
 they need feature points, ten to a hundred times the cost, and are a
 different question ("contains") from "the same picture".
 
