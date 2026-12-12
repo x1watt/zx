@@ -502,17 +502,26 @@ typedef AttribErrorSink = void Function(String path, int errorCode);
 
 int? _umaskMask;
 
-/// C_umask: 0777 & ~umask (read from a new temporary directory).
+/// C_umask: 0777 & ~umask, read from a folder made in a new temporary
+/// directory (the temporary directory itself is 0700 whatever the umask,
+/// as mkdtemp makes it in recent Dart versions; a plain mkdir follows it).
 int umaskMask() {
   final m = _umaskMask;
   if (m != null) return m;
   var mask = 0x1ED; // 0755
+  Directory? t;
   try {
-    final t = Directory.systemTemp.createTempSync('7zum');
-    mask = t.statSync().mode & 0x1FF;
-    t.deleteSync();
+    t = Directory.systemTemp.createTempSync('7zum');
+    final d = Directory('${t.path}/m')..createSync();
+    mask = d.statSync().mode & 0x1FF;
   } on Object {
     // keep 0755
+  } finally {
+    try {
+      t?.deleteSync(recursive: true);
+    } on Object {
+      // a leftover temporary folder is harmless
+    }
   }
   return _umaskMask = mask;
 }
