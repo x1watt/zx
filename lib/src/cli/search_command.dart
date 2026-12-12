@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import '../crypto/sha1.dart';
 import '../crypto/sha256.dart';
+import '../db/index/content_image.dart';
 import '../db/index/content_index.dart';
 import '../db/fts_text.dart' show ftsTokenize;
 import '../db/index/content_text.dart';
@@ -19,6 +20,7 @@ import '../db/system/sys_vtab.dart';
 import '../db/system/tlsh_index.dart';
 import '../db/zxdb.dart';
 import '../format/zx/zx_format.dart' show ZxKind;
+import '../image/pdq.dart';
 import '../format/zx/zx_reader.dart' show ZxNeedPasswordException;
 import '../host/io.dart';
 import '../io/streams.dart';
@@ -31,9 +33,13 @@ Usage: zx search ARCHIVE... WORDS | FILE
   zx search docs.zx radio antenna        files with both words
   zx search docs.zx "digital voice"      these words, together, in order
   zx search docs.zx radio OR antenna     either word
-  zx search photos.zx cat.jpg            this file: copies, then similar
+  zx search photos.zx cat.jpg            this file: copies, the same
+                                         picture at any size or format
+                                         (turned or mirrored too), then
+                                         files with similar bytes
 Words are found in file names, and inside text files once the archive
-has a text index (zx index docs.zx). Case and accents do not matter.
+has a text index; pictures once the archive has an image index (both
+made by zx index ARCHIVE). Case and accents do not matter.
 More options:
    -sha256=HEX     files with this SHA-256
    -sha1=HEX       files with this SHA-1 (needs zx index)
@@ -181,6 +187,8 @@ int runSearchCommand(List<String> args, CliIo io) {
 
     Uint8List? qSha256, qSha1;
     String? qTlsh;
+    List<ZxPdqHash>? qImage;
+    final notes = <String>[];
     if (sha256Hex != null) {
       qSha256 = _hex(sha256Hex, 32);
       if (qSha256 == null) {
@@ -220,6 +228,15 @@ int runSearchCommand(List<String> args, CliIo io) {
       qSha256 ??= a;
       qSha1 ??= b;
       qTlsh ??= t;
+      final fl = File(abs(f));
+      if (fl.lengthSync() <= ZxImageExtractor.maxBytes) {
+        final bytes = fl.readAsBytesSync();
+        qImage = ZxImageExtractor.hashesOf(bytes);
+        if (qImage != null && qImage.first.quality < ZxPdq.minQuality) {
+          notes.add('$f is too plain a picture to look for by how it looks');
+          qImage = null;
+        }
+      }
     }
     if (qSha256 == null &&
         qSha1 == null &&
@@ -237,7 +254,6 @@ int runSearchCommand(List<String> args, CliIo io) {
     }
 
     final hits = <_Hit>[];
-    final notes = <String>[];
     for (final (name, view) in archives) {
       final ZxIndexView v;
       try {
@@ -318,6 +334,33 @@ int runSearchCommand(List<String> args, CliIo io) {
             }
           }
         }
+        final qi = qImage;
+        if (qi != null) {
+          final snap = db?.readSnapshot();
+          if (snap == null || ZxContentIndexer.status(snap)['image'] == null) {
+            notes.add(view.reader.volumes.multi
+                ? '$name: a multi-volume archive has no image index'
+                : '$name: no image index, pictures were not compared '
+                    '(zx index $name)');
+          } else {
+            var found = 0;
+            for (final m in ZxContentImages.search(snap, qi)) {
+              for (final i in v.findBySha256(m.sha256)) {
+                if (seen.contains(i)) continue;
+                add(
+                    i,
+                    m.orientation == ZxPdqDihedral.original
+                        ? 'image'
+                        : m.orientation.index < 4
+                            ? 'image turned'
+                            : 'image mirrored',
+                    m.distance);
+                found++;
+              }
+              if (found >= n) break;
+            }
+          }
+        }
         if (qTlsh != null && n > 0) {
           final sim = ZxSimilarity(view,
               database: db == null ? null : ZxStoreMetaAccess(db.store));
@@ -353,10 +396,13 @@ int runSearchCommand(List<String> args, CliIo io) {
       final multi = archives.length > 1;
       final w = hits.fold<int>(
           4, (a, h) => '${h.size}'.length > a ? '${h.size}'.length : a);
-      out('${'Match'.padRight(10)} ${'Size'.padLeft(w)}  Gen  Path\n');
+      String label(_Hit h) =>
+          h.distance == null ? h.match : '${h.match} ${h.distance}';
+      final mw = hits.fold<int>(
+          5, (a, h) => label(h).length > a ? label(h).length : a);
+      out('${'Match'.padRight(mw)} ${'Size'.padLeft(w)}  Gen  Path\n');
       for (final h in hits) {
-        final m = h.distance == null ? h.match : '${h.match} ${h.distance}';
-        out('${m.padRight(10)} ${'${h.size}'.padLeft(w)}  '
+        out('${label(h).padRight(mw)} ${'${h.size}'.padLeft(w)}  '
             '${'${h.generation}'.padLeft(3)}  '
             '${multi ? '${h.archive}: ' : ''}${h.path}\n');
       }

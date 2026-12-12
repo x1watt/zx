@@ -24,6 +24,8 @@ OPTIONS:
                     sha1   the SHA-1 of every file
                     text   the words of text files (UTF-8/16, Latin-1,
                            HTML, XML; the first MiB), to search words
+                    image  how pictures look (JPEG, PNG, GIF, BMP), to
+                           find a picture at any size or format
    -mreindex      index again from nothing
    -mstatus       show what is indexed, read nothing
    -p{Password}   password of an encrypted archive

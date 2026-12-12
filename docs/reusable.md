@@ -43,6 +43,8 @@ writing a new feature.
 | `ZxContentIndexer.contentGeneration` | same | The last generation that wrote files, not counting database commits: what "up to date" means for anything derived from the files. |
 | `ZxContentText`, `ZxTextBatch` | `lib/src/db/index/content_text.dart` | A positional full-text index (phrases, OR, NOT, prefix, BM25) over documents that are only added: numbered documents, one key per term and batch. |
 | `ZxTextExtractor.decode` / `wordsOf` / `stripMarkup` / `looksBinary` | same | Bytes to text: BOM, UTF-8, UTF-16, Latin-1 fallback; HTML/XML to text with entities; the binary check. |
+| `zxDecodeLuma`, `ZxLumaReducer`, `ZxLumaImage.oriented`, `zxExifOrientation` | `lib/src/image/` | Any picture work without dependencies: JPEG/PNG/GIF/BMP brightness at a bounded size (thumbnails, previews, other perceptual hashes), EXIF orientation. |
+| `ZxPdq.hashes`, `ZxPdq.distance` | `lib/src/image/pdq.dart` | Same-picture detection (dedup of photos, "already in my backups"), 256-bit Hamming distances. |
 | `ZxMetaSchema.lookupFingerprint` | `lib/src/db/meta/meta_store.dart` | The contents with a given fingerprint value (`zx_fp_lookup`, kept by every write of `zx_fingerprints`). |
 
 ## zxdb full-text search

@@ -238,6 +238,26 @@ Only the luminance (Y) is kept, so memory stays small: a decode is bounded
 by the reduced image, never the full one, and workers run under the
 memory guard. EXIF orientation is applied before hashing.
 
+### As built (phase 3)
+
+- PDQ is the reference bit for bit (its C++ hashing code built here and
+  run on raw pictures: 13 pictures, 8 orientations each, identical).
+- Decoders: JPEG baseline and progressive (DC terms only from 1024 px a
+  side; a progressive file stops after its DC scans), PNG (all types,
+  16-bit, Adam7; inflated a row at a time), GIF (first frame), BMP (1 to
+  32 bit, RLE4/8); EXIF orientation. On 140 variants (sizes, qualities,
+  subsamplings, restart markers, palettes, greys) the hash is within 16
+  bits of the reference's on the same picture, 0 to 4 at native size.
+- Store: no band index. A batch's pictures are one record (65 bytes a
+  picture) and a search compares the query, in its 8 orientations, with
+  all of them: exact, any distance, 6.5 MB read for 100,000 pictures. A
+  band index stays an option if archives with millions of pictures need
+  it (section 7).
+- Speed (n5): a 12 MP JPEG 90 ms (progressive 15 ms), a 12 MP PNG 0.7 s,
+  the hash 10 ms.
+- Not yet: WebP, HEIC thumbnails, `similar_image()` in SQL, the threshold
+  measured on a real photo set (31, Meta's, for now).
+
 ### The index for "nearest images"
 
 256-bit hashes compared by Hamming distance, searched like the TLSH band
@@ -317,7 +337,7 @@ the archives are used on), under the 2 GB build limit:
 |---|---|---|
 | 1 (done 2026-12-12) | extractor framework, `zx_index_state`, `zx index` (batches, progress, resume), `sha1` extractor, `zx_fp_lookup`, `zx search -sha1/-sha256/-like` and a plain file query | an existing archive gets SHA-1 by `zx index` without data rewritten; tests on resume and AS OF |
 | 2 (done 2026-12-12) | `text` extractor for text-like files, `content` field, `zx search -text` | search finds words inside files; incremental = rebuild (tested) |
-| 3 | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
+| 3 (done 2026-12-12) | image level **normal**: PDQ port and its test vectors, JPEG/PNG/GIF/BMP luminance decoders, `image` extractor, band index, `zx search -image`, `similar_image()` | the fixture set measured, threshold chosen |
 | 4 | `zx a -mindex`, library API, SQL functions, docs (cli.md, zxdb-sql.md, format section 16 for the new trees), the app's search box | |
 | 5 | PDF/docx/odt/epub text, WebP, rotations (`-mrotate`), image level **good** (region hashes) | the crop fixtures found at good, not at normal |
 | 6 | metadata extractors (EXIF, audio and video tags, PDF info) feeding `zx_meta`, and `zx meta` to read and set metadata from the command line | |

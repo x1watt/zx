@@ -352,7 +352,10 @@ full-text index of its own, with word positions (phrases), in
 document number) to the postings of a batch, `zx_text_docs` (sha256 to
 the document number), `zx_text_ids` (number to sha256 and length),
 `zx_text_stats`. Documents are only added (a content's text never
-changes); a new extractor version rebuilds the index.
+changes); a new extractor version rebuilds the index. Pictures
+(`content_image.dart`): `zx_img_hashes` (first number of a batch to its
+pictures, 65 bytes each: sha256, PDQ hash, quality) and `zx_img_stats`;
+a search reads every hash (no per-picture keys).
 
 ### 10.4 Full-text index
 

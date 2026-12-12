@@ -267,6 +267,14 @@ license are met (the text is the same as the BSD notices above, with the
 copyright holder "Meta Platforms, Inc." and "Facebook" in place of the
 names there).
 
+PDQ (lib/src/image/pdq.dart) is ported from the reference implementation
+in ThreatExchange (github.com/facebook/ThreatExchange, pdq/cpp), BSD
+License, Copyright (c) Meta Platforms, Inc. and affiliates. Redistribution
+and use in source and binary forms, with or without modification, are
+permitted provided that the conditions of the BSD license are met (the
+text is the same as the BSD notices above, with the copyright holder
+"Meta Platforms, Inc." and "Facebook" in place of the names there).
+
 The LZ4 decoder (lib/src/codec/lz4) and xxHash (lib/src/util/xxhash.dart)
 are written from the LZ4 block and frame format documents and the xxHash
 specification, Copyright (c) Yann Collet, BSD 2-clause license. The LZO1X

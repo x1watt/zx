@@ -29,6 +29,7 @@ import '../meta/meta_store.dart';
 import '../record.dart';
 import '../system/archive_view.dart';
 import '../zxdb.dart';
+import 'content_image.dart';
 import 'content_text.dart';
 
 /// Computes facts about one file from its bytes.
@@ -106,6 +107,7 @@ class ZxSha1Extractor extends ZxExtractor {
 final Map<String, ZxExtractor Function()> zxExtractors = {
   'sha1': ZxSha1Extractor.new,
   'text': ZxTextExtractor.new,
+  'image': ZxImageExtractor.new,
 };
 
 /// What one extractor has covered (`zx index -mstatus`).

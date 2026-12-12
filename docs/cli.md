@@ -379,8 +379,9 @@ names (plan and later phases: docs/plan-find.md). Every archive can be
 searched by SHA-256 and by similar bytes (TLSH), which are in its Index.
 More needs the archive's **content index**, which is never made unless
 asked, because it makes the archive larger: `zx index` computes it, now
-the SHA-1 of every file (`sha1`) and the words of text files with their
-positions (`text`), into the archive's database. It reads only the
+the SHA-1 of every file (`sha1`), the words of text files with their
+positions (`text`) and how pictures look (`image`), into the archive's
+database. It reads only the
 content not indexed yet (a content stored twice is read once, and a
 second run reads only what later updates added), commits a batch at a
 time (an interrupted run keeps its batches), and rewrites no data: each
@@ -389,11 +390,11 @@ database, so `zx index` refuses it with a warning and `zx search` finds
 files in it by SHA-256 and TLSH only.
 
 ```sh
-zx index photos.zx                       # every index, what is missing (sha1, text)
+zx index photos.zx                       # every index, what is missing (sha1, text, image)
 zx index photos.zx -mindex=sha1          # only this one
 zx index photos.zx -mstatus              # what is indexed, and up to which generation
 zx index photos.zx -mreindex             # again from nothing
-zx search photos.zx cat.jpg              # this file: exact copies, then similar bytes
+zx search photos.zx cat.jpg              # this file: copies, the same picture, similar bytes
 zx search photos.zx -sha1=2fd4e1c6...    # needs the sha1 index
 zx search photos.zx -sha256=9f86d0...
 zx search photos.zx -like=report.pdf     # similar bytes (or -like=T1... a TLSH digest)
@@ -418,15 +419,30 @@ index took 3 s and 4.1 MB, about half the compressed archive; positions
 (for phrases) are about two thirds of it. PDF, docx, odt and epub come
 later (docs/plan-find.md).
 
+The `image` index keeps a PDQ hash (Meta's perceptual hash, 256 bits) of
+every JPEG (baseline and progressive), PNG, GIF and BMP, decoded by zx
+itself, only its brightness and at most 512 px a side (a large JPEG is
+read from its DC terms only), turned as its EXIF orientation says. A
+picture given to `zx search` is then found at any size, format or
+compression, lighter or darker, turned by 90 degrees or mirrored: `image
+12` (the bits that differ, of 256; up to 31 is the same picture), `image
+turned`, `image mirrored`. Crops beyond a few percent and pictures inside
+other pictures are not found (levels good and best, docs/plan-find.md).
+Very plain pictures (one colour, a gradient) are not compared. It costs 65
+bytes a picture; a 12 MP JPEG takes about 90 ms to read (15 ms when
+progressive), a 12 MP PNG 0.7 s.
+
 A FILE is an argument that is a file on disk but not a .zx archive
 (`-file=` for a name that is one); any other argument is a word. The answer lists each match (`name`, `text`, `sha256`,
-`sha1`, `tlsh N` with the distance), the size, the generation that wrote the content and
+`sha1`, `image N`, `tlsh N` with the distance), the size, the generation that wrote the content and
 the path; `-n` (20) bounds the similar files and the text matches,
 `-mmaxdist` (100) the TLSH distance. Exit
 code 0 when something was found, 1 when nothing, 2 on an error.
 
 From Dart: `ZxContentIndexer.run(db, archive, [ZxSha1Extractor(),
-ZxTextExtractor()])`, `ZxContentText.search(snapshot, query)` and
+ZxTextExtractor(), ZxImageExtractor()])`, `ZxContentText.search(snapshot,
+query)`, `ZxContentImages.search(snapshot, hashes)`, `zxDecodeLuma` and
+`ZxPdq.hashes` (`lib/src/image`) and
 `ZxContentIndexer.status` (`lib/src/db/index/content_index.dart`);
 `ZxMetaSchema.lookupFingerprint(snapshot, 'sha1', digest)` gives the
 contents with a fingerprint. In SQL the fingerprints are rows of
