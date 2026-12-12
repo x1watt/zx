@@ -289,7 +289,9 @@ void main() {
               method: m, seekable: seekable);
           expect(_contains(plain, rnd.sublist(0, 64)), isTrue);
           final g = writeArj([Up.add('r.bin', data: rnd, mTime: t0)],
-              method: m, seekable: seekable, password: 'x');
+              method: m, seekable: seekable, password: 'xy');
+          // two different letters: a one-letter key plus the archive's
+          // random modifier byte is 0 once in 256 archives (plain data)
           expect(_contains(g, rnd.sublist(0, 64)), isFalse);
         }
       }

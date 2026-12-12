@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:zx/src/cli/main.dart';
+import 'package:zx/src/version.dart';
 
 class _Run {
   final int code;
@@ -68,7 +69,7 @@ void main() {
   test('help and banner', () async {
     final r = await _run(tmp, []);
     expect(r.code, 0);
-    expect(r.out, contains('zx 0.6.0'));
+    expect(r.out, contains('zx $zxVersionString'));
     expect(r.out, contains('Usage: zx <command>'));
   });
 

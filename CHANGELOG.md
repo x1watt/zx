@@ -1,4 +1,34 @@
-## Unreleased
+## 0.7.0
+
+- **Find files in an archive: `zx index` and `zx search`.** Search a .zx
+  archive as on the web: `zx search docs.zx radio antenna`, `"a
+  phrase"`, `dipole OR yagi`, `radio NOT antenna`, `report*`, in file
+  names and, once indexed, inside text files (BM25 ranking). Put a file
+  instead of words to find its copies, the same picture and similar
+  files. `zx index` (or `zx a -mindex`) makes the index once; every later
+  update keeps it up to date. Guide: https://x1watt.github.io/zx/search.html
+- **Pictures found by how they look.** `-mindex=image`: the same picture
+  at any size or format, lighter or darker, turned 90 degrees or
+  mirrored (PDQ, bit for bit Meta's reference; JPEG, PNG, GIF and BMP
+  decoded in pure Dart). `image:good`: also cropped, framed, in a
+  screenshot, turned at any angle (feature points, about 2 KB a picture).
+  `image:best`: also with text on top or inside a collage (about 7 KB a
+  picture; says the cost and asks first).
+- **The command line teaches.** `zx index -help` and `zx search -help`
+  explain every switch with examples; a mistyped switch or index gets the
+  nearest one ("Did you mean -mindex=text ?"); a missing index or query
+  says the command to type.
+- **The app searches .zx archives.** Enter in the box above the files
+  searches the whole archive; the picture button finds a file from disk;
+  results show how each file was found; "Index this archive" when needed.
+- **Library:** `ZxArchive.index()`, `indexStatus()`, `search()`; the
+  result types also in `zx_client.dart`.
+- **Fixed: extracted files kept their modes again on recent Dart
+  versions** (the umask was read as 0077 from a temporary directory, so
+  every mode was cut to 0700).
+- The 0.6.0 tag was never published as a release (its tests failed on
+  CI); 0.7.0 holds everything since 0.5.0.
+
 
 - **`package:zx/zxdb.dart` and `ZxSqlDb`: zxdb as an application
   database.** The database without the archiver, used like an SQLite
