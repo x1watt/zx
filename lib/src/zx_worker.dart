@@ -1278,15 +1278,7 @@ class _Extractor extends ArchiveExtractCallback
   }
 
   static SevenZipError _kindOf(int opRes, bool encrypted) {
-    if (opRes == OperationResult.wrongPassword) {
-      return SevenZipError.wrongPassword;
-    }
-    // a wrong key decodes garbage, which fails as a data or CRC error, or
-    // runs past the end of the packed data
-    if (encrypted &&
-        (opRes == OperationResult.dataError ||
-            opRes == OperationResult.crcError ||
-            opRes == OperationResult.unexpectedEnd)) {
+    if (OperationResult.meansWrongPassword(opRes, encrypted)) {
       return SevenZipError.wrongPassword;
     }
     return opRes >= 1 && opRes <= 9

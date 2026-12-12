@@ -115,10 +115,7 @@ class ItemResult {
   bool get ok => result == OperationResult.ok;
 
   bool get possiblyWrongPassword =>
-      encrypted &&
-      (result == OperationResult.dataError ||
-          result == OperationResult.crcError ||
-          result == OperationResult.wrongPassword);
+      encrypted && OperationResult.meansWrongPassword(result, true);
   @override
   String toString() => 'ItemResult($index, $result)';
 }

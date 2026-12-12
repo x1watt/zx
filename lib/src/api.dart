@@ -787,9 +787,7 @@ SevenZipExtractResult _extract(
         }
         errors.add(SevenZipItemError(
             e.path,
-            e.encrypted &&
-                    (res == OperationResult.dataError ||
-                        res == OperationResult.crcError)
+            OperationResult.meansWrongPassword(res, e.encrypted)
                 ? SevenZipError.wrongPassword
                 : _errorOf(res)));
       } else if (skip && opened) {

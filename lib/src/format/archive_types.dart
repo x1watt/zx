@@ -192,6 +192,19 @@ abstract final class OperationResult {
   static const isNotArc = 7;
   static const headersError = 8;
   static const wrongPassword = 9;
+
+  /// Whether [result] of an item that is [encrypted] most likely means a
+  /// wrong password: ciphers without a password check (7zAES, zip
+  /// ZipCrypto's 1-byte check passing by chance) decode garbage with a
+  /// wrong key, which fails as a data or CRC error, or ends early or late
+  /// (measured on 7z: 0.4% of wrong keys end as unexpectedEnd).
+  static bool meansWrongPassword(int result, bool encrypted) =>
+      result == wrongPassword ||
+      (encrypted &&
+          (result == dataError ||
+              result == crcError ||
+              result == unexpectedEnd ||
+              result == dataAfterEnd));
 }
 
 /// NEventIndexType.
