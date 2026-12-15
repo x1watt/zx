@@ -725,7 +725,13 @@ class Dml {
           nw[c] = columnValue(td.columns[c], v, td.name);
         }
       }
-      if (!_updateRow(w, rowid, old, nw, st.orAction)) continue;
+      // A row left as it was is counted, as SQLite counts it, but not
+      // written: each write is a generation, and `SET closed=0` on a room
+      // already open cost a commit per message (TANK2, 2026-12-15).
+      if (!_sameRow(old, nw) &&
+          !_updateRow(w, rowid, old, nw, st.orAction)) {
+        continue;
+      }
       changes++;
       if (retEvs != null) {
         rf.rows[0] = nw;
@@ -734,6 +740,40 @@ class Dml {
     }
     ctx.nChanges = changes;
     return DmlResult(changes, retNames, retRows);
+  }
+
+  /// Whether [b] holds exactly [a]'s values, of the same types (1 and 1.0
+  /// are equal in Dart and not in a column).
+  static bool _sameRow(List<Object?> a, List<Object?> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i], y = b[i];
+      if (identical(x, y)) continue;
+      if (x == null || y == null || x.runtimeType != y.runtimeType) {
+        if (x is Uint8List && y is Uint8List) {
+          if (!_sameBytes(x, y)) return false;
+          continue;
+        }
+        return false;
+      }
+      if (x is Uint8List) {
+        if (!_sameBytes(x, y as Uint8List)) return false;
+      } else if (x is double) {
+        // NaN is never equal to itself; a row holding one is written
+        if (x != y) return false;
+      } else if (x != y) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameBytes(Uint8List x, Uint8List y) {
+    if (x.length != y.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      if (x[i] != y[i]) return false;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------- DELETE

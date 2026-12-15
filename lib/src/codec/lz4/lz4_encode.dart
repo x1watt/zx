@@ -31,10 +31,18 @@ class Lz4Compressor {
   /// Candidates tried per position (1 to 64).
   final int depth;
 
-  // head[hash] = position + 1 of the last occurrence (0: none), relative
-  // to the start of the current block; chain[pos & 0xFFFF] = distance to
-  // the previous position with the same hash (0: none)
+  // head[hash] = _gen + position + 1 of the last occurrence, the position
+  // relative to the start of the current block; an entry at or below this
+  // block's _gen is from an earlier block, which reads as none;
+  // chain[pos & 0xFFFF] = distance to the previous position with the same
+  // hash (0: none)
   final Int32List _head = Int32List(1 << _hashLog);
+
+  // Where this block's positions start in [_head]. Moving it past the last
+  // block forgets that block without clearing the table: clearing 256 KiB
+  // for every block was most of a small page's cost (a zx commit of a few
+  // KiB, TANK2 2026-12-15).
+  int _gen = 0;
   final Uint16List _chain = Uint16List(1 << 16);
 
   Lz4Compressor({int depth = 4}) : depth = depth < 1 ? 1 : (depth > 64 ? 64 : depth);
@@ -55,7 +63,12 @@ class Lz4Compressor {
     final chain = _chain;
     // unaligned little endian loads (intrinsics in AOT code)
     final bd = ByteData.sublistView(src);
-    head.fillRange(0, head.length, 0);
+    var g = _gen;
+    if (g > 0x3FFFFFFF - srcLen) {
+      head.fillRange(0, head.length, 0);
+      g = 0;
+    }
+    _gen = g + srcLen + 1;
     final base = srcOff;
     final end = srcOff + srcLen;
     var op = dstOff;
@@ -69,7 +82,7 @@ class Lz4Compressor {
       while (ip < mfLimit) {
         final seq = bd.getUint32(ip, Endian.little);
         final h = ((seq * 2654435761) & 0xFFFFFFFF) >> (32 - _hashLog);
-        var cand = head[h] - 1;
+        var cand = head[h] - g - 1;
         final rel = ip - base;
         // insert ip
         if (cand >= 0) {
@@ -78,7 +91,7 @@ class Lz4Compressor {
         } else {
           chain[rel & 0xFFFF] = 0;
         }
-        head[h] = rel + 1;
+        head[h] = g + rel + 1;
         // the longest match among the candidates
         var bestLen = 0;
         var bestPos = 0;
@@ -169,7 +182,7 @@ class Lz4Compressor {
         while (p < stop) {
           final s = bd.getUint32(p, Endian.little);
           final hh = ((s * 2654435761) & 0xFFFFFFFF) >> (32 - _hashLog);
-          final c = head[hh] - 1;
+          final c = head[hh] - g - 1;
           final r = p - base;
           if (c >= 0) {
             final d = r - c;
@@ -177,7 +190,7 @@ class Lz4Compressor {
           } else {
             chain[r & 0xFFFF] = 0;
           }
-          head[hh] = r + 1;
+          head[hh] = g + r + 1;
           p += step;
         }
         ip = mEnd;
