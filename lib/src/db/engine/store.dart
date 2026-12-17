@@ -1476,7 +1476,14 @@ class _GenWriter {
       off += n;
       final meta = header.metaChain;
       var specs = const <ZxCoderSpec>[];
-      if (meta != null &&
+      if (n > (64 << 10) && zxDbFinalAtCommit(s.options.compression)) {
+        // A store that asked for 'fast' commits on the caller's thread,
+        // often once per event: its index goes out with the same LZ4 as its
+        // pages. LZMA there made each checkpoint of a 180 KB index 23 ms on
+        // a desktop and about ten times that on a phone (app
+        // performance.md 8.44); compaction writes the index again anyway.
+        specs = zxDbFastChain;
+      } else if (meta != null &&
           n > (64 << 10) &&
           meta.coders.length == 1 &&
           meta.coders[0].codecId == ZxCodecId.lzma2 &&
