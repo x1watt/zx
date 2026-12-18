@@ -115,7 +115,7 @@ versions, and needs no external decoder: zx reads the pictures itself.
   that self-extracting archives carry is C, built in advance and stored
   in zx as data).
 
-Version 0.6.0. BSD 3-clause, Copyright (c) 2026 Max Brito.
+Version 0.8.0. BSD 3-clause, Copyright (c) 2026 Max Brito.
 
 ---
 
@@ -125,23 +125,42 @@ zx comes as two programs: `zx`, the command line, and `zx-gui`, the app
 (a file explorer that walks into archives). On Android the app is
 `zx.apk`.
 
-On Linux, one line installs both for the current user (no root; on a
-headless machine it installs the command line only):
+One line installs zx for the current user (no root):
 
 ```sh
+# Linux and macOS: zx, plus zx-gui on a Linux desktop
 curl -fsSL https://x1watt.github.io/zx/install.sh | sh
 ```
 
-Switches go after `sh -s --`: `--cli` for the command line only, `--gui`
-to require the app, `--no-integration` to skip the desktop entries,
-`--version=X` for a release, and `--uninstall` (with `--purge` to remove
-the settings too). The files stay under `~/.local`: `zx` and `zx-gui` in
-`~/.local/bin`, the app in `~/.local/share/zx/app`, and `zx-mount` in
-`~/.local/lib/zx`. The system-wide install is the `.deb` below.
+```powershell
+# Windows PowerShell: zx.exe and, on x64, zx-mount.exe
+irm https://x1watt.github.io/zx/install.ps1 | iex
+```
+
+On Linux the script installs both programs when a desktop is present and
+only the command line on a headless machine. On macOS and Windows there
+is no app bundle in the releases yet: the one-line installers install
+the command line (and the FUSE or WinFsp mount daemon on Linux and
+Windows x64). The scripts check the release `SHA256SUMS` and its SSH
+signature `SHA256SUMS.sig` against `site/zx-release.pub` before
+installing anything.
+
+For `install.sh`, switches go after `sh -s --`: `--cli` for the command
+line only, `--gui` to require the Linux app, `--no-integration` to skip
+the desktop entries, `--version=X` for a release, and `--uninstall`
+(with `--purge` to remove the settings too). The files stay under
+`~/.local`: `zx` and `zx-gui` in `~/.local/bin`, the app in
+`~/.local/share/zx/app`, and `zx-mount` in `~/.local/lib/zx`. The
+system-wide install is the `.deb` below. For `install.ps1`, run it
+directly with `-Version X`, `-Uninstall` or `-Purge`; when piped to
+`iex` set `ZX_VERSION`, `ZX_UNINSTALL=1` or `ZX_PURGE=1` first. It
+installs under `%LOCALAPPDATA%\Programs\zx` and adds that directory to
+the user PATH.
 
 | You have | Do |
 |---|---|
-| Linux, one line | `curl -fsSL https://x1watt.github.io/zx/install.sh \| sh` (user install; see above) |
+| Linux or macOS, one line | `curl -fsSL https://x1watt.github.io/zx/install.sh \| sh` (user install; see above) |
+| Windows, one line | `irm https://x1watt.github.io/zx/install.ps1 \| iex` (user install; see above) |
 | Linux, Windows or macOS, no Dart | Download the command line (`zx-linux-x64`, `zx-windows-x64.exe`, `zx-macos-arm64`...) from the releases, rename it `zx`, put it on the PATH |
 | The Dart SDK | `dart pub global activate --source path <repo>` |
 | The desktop app (Linux) | The one-line install above, `tool/install_linux.sh`, or the `.deb` from `tool/build_deb.sh` (both `zx` and `zx-gui`) |

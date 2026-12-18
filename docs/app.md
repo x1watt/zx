@@ -108,12 +108,13 @@ copy (an archive inside a 7z or rar) are for the desktop app; creating a
 new .zx archive is the exception (New archive, above). How it works:
 docs/architecture.md section 20.
 
-### Installing on Linux
+### Installing
 
-The quickest install is the one-line script: it downloads the release
-builds for the machine and installs them for the current user, without
-root. On a desktop it installs the app too and registers it; on a
-headless machine it installs the command line only.
+**Linux and macOS.** The quickest install is the one-line script: it
+downloads the release builds for the machine and installs them for the
+current user, without root. On a Linux desktop it installs the app too
+and registers it; on a headless Linux machine and on macOS it installs
+the command line only.
 
 ```sh
 curl -fsSL https://x1watt.github.io/zx/install.sh | sh
@@ -124,16 +125,19 @@ curl -fsSL https://x1watt.github.io/zx/install.sh | sh -s -- --uninstall --purge
 
 | Switch | Effect |
 |---|---|
-| `--cli` | command line and `zx-mount` only |
-| `--gui` | the app too; fails when GTK 3 is missing |
+| `--cli` | command line only (and `zx-mount` on Linux) |
+| `--gui` | the Linux app too; fails when GTK 3 is missing or on macOS |
 | `--no-integration` | do not register the app with the desktop |
 | `--version=X` | install release vX instead of the latest |
 | `--uninstall` | remove what the installer put in `~/.local` |
 | `--purge` | with `--uninstall`, also remove `~/.config/zx` |
 
-The installer handles x86_64 and aarch64 on glibc systems, checks the
-release `SHA256SUMS` before installing any file, refuses to run as root,
-and keeps settings and desktop associations on upgrades. It writes:
+The installer handles x86_64 and aarch64 on Linux glibc systems and
+macOS, refuses to run as root, and keeps settings and desktop
+associations on upgrades. Before trusting any checksum it verifies the
+release `SHA256SUMS` against `SHA256SUMS.sig` with the SSH signing key in
+`site/zx-release.pub` (embedded in the script); a missing or invalid
+signature stops the install. It writes, on Linux:
 
 | What | Where |
 |---|---|
@@ -144,12 +148,30 @@ and keeps settings and desktop associations on upgrades. It writes:
 | FUSE daemon of `zx mount` | `~/.local/lib/zx/zx-mount` |
 | Desktop integration | desktop entry, icons, MIME type, associations, menu |
 
-The normal system-wide install is the Debian package (Ubuntu, Debian and
-their derivatives, amd64):
+On macOS it writes `~/.local/bin/zx` and `~/.local/share/zx/version`
+only; there is no macOS app bundle or `zx-mount` in the releases yet.
+
+**Windows.** In PowerShell, one line installs the command line and, on
+x64, `zx-mount.exe` for the current user without administrator rights:
+
+```powershell
+irm https://x1watt.github.io/zx/install.ps1 | iex
+```
+
+The script verifies `SHA256SUMS` and its signature before installing,
+then puts `zx.exe`, `zx-mount.exe` (x64 only) and `version.txt` in
+`%LOCALAPPDATA%\Programs\zx` and adds that directory to the user PATH.
+There is no Windows app bundle or ARM64 `zx-mount` in the releases yet.
+Run the script directly with `-Version X`, `-Uninstall` or `-Purge`; when
+piped to `iex`, set `ZX_VERSION`, `ZX_UNINSTALL=1` or `ZX_PURGE=1` first.
+`-Purge` also removes `%APPDATA%\zx`.
+
+On Linux, the normal system-wide install is the Debian package (Ubuntu,
+Debian and their derivatives, amd64):
 
 ```sh
-tool/build_deb.sh                        # writes dist/zx_0.7.0_amd64.deb
-sudo apt install ./dist/zx_0.7.0_amd64.deb
+tool/build_deb.sh                        # writes dist/zx_0.8.0_amd64.deb
+sudo apt install ./dist/zx_0.8.0_amd64.deb
 nautilus -q                              # once, so Nautilus loads the extension
 ```
 

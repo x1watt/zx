@@ -1,3 +1,22 @@
+## 0.8.0
+
+- **One-line installers for Linux, Windows and macOS.** Linux installs
+  `zx`, the `zx-gui` app bundle on x86_64 desktops, and `zx-mount` (x86_64
+  and arm64) under the current user's home, no root needed. macOS and
+  Windows PowerShell install the command line (`zx.exe` and, on x64,
+  `zx-mount.exe` on Windows) under the user profile. The scripts keep
+  settings on upgrades and support version pinning, uninstall and purge.
+- **Signed releases.** Every release now publishes `SHA256SUMS.sig`, an
+  SSHSIG signature of `SHA256SUMS` with the release key in
+  `site/zx-release.pub`; both installers verify the signature before
+  trusting any checksum or downloading binaries.
+- **Cheaper database commits.** The LZ4 compressor reuses its hash table
+  between blocks instead of clearing it (a 4 KiB page compresses in 22 us
+  instead of 170 us, same output), and a `fast` store compresses its
+  index with LZ4 too. An `UPDATE` that leaves a row unchanged still
+  counts in `changes()` and `RETURNING`, but no longer writes a
+  generation.
+
 ## 0.7.0
 
 - **Find files in an archive: `zx index` and `zx search`.** Search a .zx

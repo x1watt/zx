@@ -1,6 +1,6 @@
 #!/bin/sh
-# zx one-line installer for Linux: the command line tool, and on a desktop
-# the app, in the user's home directory (no root).
+# zx one-line installer for Linux and macOS: the command line tool, and on
+# a Linux desktop the app, in the user's home directory (no root).
 #
 #   curl -fsSL https://x1watt.github.io/zx/install.sh | sh
 #   curl -fsSL https://x1watt.github.io/zx/install.sh | sh -s -- --cli
@@ -27,6 +27,7 @@
 #   ZX_BASE_URL     address of the release files (tests: http://127.0.0.1)
 set -eu
 
+ALLOWED_SIGNERS="${ZX_ALLOWED_SIGNERS:-release@zx ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPRcDfKCR8Ldj+LQTaFk/RVAOGNazgdNkbvydg5Pr7x4}"
 BASE_OVERRIDE="${ZX_BASE_URL:-}"
 VERSION="${ZX_VERSION:-}"
 MODE=auto
@@ -37,7 +38,7 @@ umask 022
 
 usage() {
   cat <<'EOF'
-zx one-line installer for Linux (user install, no root)
+zx one-line installer for Linux and macOS (user install, no root)
 
 Usage:
   curl -fsSL https://x1watt.github.io/zx/install.sh | sh
@@ -82,7 +83,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "${HOME:-}" ] || die "HOME is not set"
-[ "$(id -u)" -ne 0 ] || die "do not run as root: this installs for one user under HOME (use the Debian package for a system install)"
+[ "$(id -u)" -ne 0 ] || die "do not run as root: this installs for one user under HOME"
 
 BIN_DIR="$HOME/.local/bin"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/zx"
@@ -125,7 +126,11 @@ else
   BASE_URL="${BASE_OVERRIDE:-https://github.com/x1watt/zx/releases/latest/download}"
 fi
 
-[ "$(uname -s)" = Linux ] || die "this installer is for Linux"
+OS="$(uname -s)"
+case "$OS" in
+  Linux|Darwin) ;;
+  *) die "this installer is for Linux and macOS" ;;
+esac
 machine="$(uname -m)"
 case "$machine" in
   x86_64|amd64) ARCH=x64 ;;
@@ -133,16 +138,29 @@ case "$machine" in
   *) die "no zx build for $machine (x86_64 and aarch64 have one)" ;;
 esac
 
-if command -v ldd >/dev/null 2>&1 &&
+if [ "$OS" = Linux ] && command -v ldd >/dev/null 2>&1 &&
   ldd --version 2>&1 | sed -n '1p' | grep -qi musl; then
   die "zx needs glibc; this system uses musl (Alpine is not supported)"
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-  :
+  SHA_TOOL=sha256sum
+elif command -v shasum >/dev/null 2>&1; then
+  SHA_TOOL=shasum
+elif command -v openssl >/dev/null 2>&1; then
+  SHA_TOOL=openssl
 else
-  die "sha256sum is missing (install coreutils)"
+  die "no SHA-256 tool (needs sha256sum, shasum or openssl)"
 fi
+sha256_of() {
+  case "$SHA_TOOL" in
+    sha256sum) sha256sum "$1" | awk '{ print tolower($1) }' ;;
+    shasum) shasum -a 256 "$1" | awk '{ print tolower($1) }' ;;
+    openssl) openssl dgst -sha256 "$1" | awk '{ print tolower($NF) }' ;;
+  esac
+}
+command -v ssh-keygen >/dev/null 2>&1 ||
+  die "ssh-keygen is needed to check the release signature (install openssh-client)"
 command -v tar >/dev/null 2>&1 || die "tar is missing"
 command -v mktemp >/dev/null 2>&1 || die "mktemp is missing"
 if command -v curl >/dev/null 2>&1; then
@@ -170,22 +188,27 @@ has_display() {
 }
 
 install_gui=0
-case "$MODE" in
-  gui) install_gui=1 ;;
-  cli) install_gui=0 ;;
-  auto)
-    if has_display && has_gtk; then
-      install_gui=1
-    elif has_display; then
-      warn "desktop detected but GTK 3 is missing: installing the command line only (needs libgtk-3-0 or libgtk-3-0t64)"
+if [ "$OS" = Darwin ]; then
+  [ "$MODE" = gui ] &&
+    die "no macOS app bundle in this release; omit --gui to install the command line"
+else
+  case "$MODE" in
+    gui) install_gui=1 ;;
+    cli) install_gui=0 ;;
+    auto)
+      if has_display && has_gtk; then
+        install_gui=1
+      elif has_display; then
+        warn "desktop detected but GTK 3 is missing: installing the command line only (needs libgtk-3-0 or libgtk-3-0t64)"
+      fi
+      ;;
+  esac
+  if [ "$install_gui" = 1 ] && ! has_gtk; then
+    if [ "$MODE" = gui ]; then
+      die "zx-gui needs GTK 3 (install libgtk-3-0 or libgtk-3-0t64), or use --cli"
     fi
-    ;;
-esac
-if [ "$install_gui" = 1 ] && ! has_gtk; then
-  if [ "$MODE" = gui ]; then
-    die "zx-gui needs GTK 3 (install libgtk-3-0 or libgtk-3-0t64), or use --cli"
+    install_gui=0
   fi
-  install_gui=0
 fi
 
 tmp=""
@@ -244,8 +267,18 @@ verify() {
     *[!0-9a-f]*|"") die "bad checksum for $asset" ;;
   esac
   [ "${#expected}" -eq 64 ] || die "bad checksum for $asset"
-  actual="$(sha256sum "$tmp/dl/$asset" | awk '{ print tolower($1) }')"
+  actual="$(sha256_of "$tmp/dl/$asset")"
   [ "$expected" = "$actual" ] || die "checksum mismatch for $asset"
+}
+
+verify_release_signature() {
+  printf '%s\n' "$ALLOWED_SIGNERS" >"$tmp/allowed_signers"
+  if ! ssh-keygen -Y verify -f "$tmp/allowed_signers" -I release@zx \
+    -n zx-release -s "$tmp/dl/SHA256SUMS.sig" <"$tmp/dl/SHA256SUMS" \
+    >/dev/null 2>"$tmp/verify.err"; then
+    cat "$tmp/verify.err" >&2 || true
+    die "SHA256SUMS signature is not valid"
+  fi
 }
 
 download_asset() {
@@ -258,13 +291,23 @@ download_asset() {
   verify "$asset"
 }
 
-log "zx for Linux $ARCH, release ${VERSION:-latest}"
+log "zx for $OS $ARCH, release ${VERSION:-latest}"
 fetch "$BASE_URL/SHA256SUMS" "$tmp/dl/SHA256SUMS" ||
   die "could not download SHA256SUMS from $BASE_URL"
+fetch "$BASE_URL/SHA256SUMS.sig" "$tmp/dl/SHA256SUMS.sig" ||
+  die "could not download SHA256SUMS.sig from $BASE_URL"
+verify_release_signature
+log "verified the release signature"
 
-cli_asset="zx-linux-$ARCH"
-gui_asset="zx-linux-$ARCH-gui.tar.gz"
-mount_asset="zx-mount-linux-$ARCH"
+if [ "$OS" = Darwin ]; then
+  cli_asset="zx-macos-$ARCH"
+  gui_asset=""
+  mount_asset=""
+else
+  cli_asset="zx-linux-$ARCH"
+  gui_asset="zx-linux-$ARCH-gui.tar.gz"
+  mount_asset="zx-mount-linux-$ARCH"
+fi
 
 has_asset "$cli_asset" || die "release has no $cli_asset"
 if [ "$install_gui" = 1 ] && ! has_asset "$gui_asset"; then
@@ -275,7 +318,7 @@ if [ "$install_gui" = 1 ] && ! has_asset "$gui_asset"; then
   install_gui=0
 fi
 install_mount=0
-if has_asset "$mount_asset"; then
+if [ -n "$mount_asset" ] && has_asset "$mount_asset"; then
   install_mount=1
 fi
 
@@ -316,7 +359,7 @@ if [ "$install_gui" = 1 ]; then
   new_app="$DATA_DIR/.app.new.$$"
   old_app="$DATA_DIR/.app.old.$$"
   rm -rf "$new_app" "$old_app"
-  cp -a "$tmp/app" "$new_app"
+  cp -Rp "$tmp/app" "$new_app"
   chmod 0755 "$new_app/zx-gui"
   if [ -e "$APP_DIR" ]; then
     mv "$APP_DIR" "$old_app"
@@ -386,8 +429,10 @@ log "installed zx in $BIN_DIR/zx"
 if [ "$install_gui" = 1 ]; then
   log "installed zx-gui in $APP_DIR (launcher: $BIN_DIR/zx-gui)"
   log "per-user install: in Nautilus the menu entry is under Scripts (the top level entry needs the .deb)"
-else
+elif [ "$OS" = Linux ]; then
   log "no app installed (use --gui on a desktop, or the .deb)"
+else
+  log "installed the command line only (no macOS app bundle in this release)"
 fi
 if [ "$install_mount" = 1 ]; then
   if ! command -v fusermount3 >/dev/null 2>&1; then

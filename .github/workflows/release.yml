@@ -2,7 +2,8 @@
 # app bundle and FUSE daemons, and the Android app (zx.apk, on tags and
 # manual runs). Every push and pull request runs the tests and uploads the
 # binaries as workflow artifacts; a pushed tag v* also attaches them, the
-# installer script and SHA256SUMS to a GitHub release.
+# installer scripts and SHA256SUMS signed by the release key to a GitHub
+# release.
 name: build
 
 on:
@@ -80,7 +81,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      # Flutter publishes no Linux arm64 SDK archive in releases_linux.json;
+      # the framework source builds the tool and downloads the arm64 SDK
+      # and engine artifacts.
+      - if: runner.arch == 'ARM64'
+        name: Install Flutter for arm64
+        run: |
+          git clone --depth 1 --branch 3.47.5 \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+      - if: runner.arch != 'ARM64'
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: 3.47.5
@@ -222,11 +234,38 @@ jobs:
       - name: Installer and checksums
         run: |
           cp site/install.sh dist/install.sh
+          cp site/install.ps1 dist/install.ps1
+          cp site/zx-release.pub dist/zx-release.pub
           chmod 0755 dist/install.sh
           cd dist
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' |
             sort | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
+      - name: Sign checksums
+        env:
+          ZX_RELEASE_SIGNING_KEY: ${{ secrets.ZX_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$ZX_RELEASE_SIGNING_KEY" ]; then
+            echo "::error::the release signing key secret is not set"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/zx-release-signing-key"
+          printf '%s' "$ZX_RELEASE_SIGNING_KEY" | base64 -d > "$key"
+          chmod 600 "$key"
+          actual=$(ssh-keygen -y -f "$key" | awk '{print $1 " " $2}')
+          expected=$(awk '{print $1 " " $2}' site/zx-release.pub)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::ZX_RELEASE_SIGNING_KEY does not match site/zx-release.pub"
+            exit 1
+          fi
+          ssh-keygen -Y sign -f "$key" -n zx-release dist/SHA256SUMS
+          awk '{print "release@zx " $1 " " $2}' site/zx-release.pub \
+            > "$RUNNER_TEMP/allowed_signers"
+          ssh-keygen -Y verify -f "$RUNNER_TEMP/allowed_signers" \
+            -I release@zx -n zx-release -s dist/SHA256SUMS.sig \
+            < dist/SHA256SUMS
+          rm -f "$key"
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
