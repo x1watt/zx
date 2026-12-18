@@ -110,12 +110,46 @@ docs/architecture.md section 20.
 
 ### Installing on Linux
 
-The normal install is the Debian package (Ubuntu, Debian and their
-derivatives, amd64):
+The quickest install is the one-line script: it downloads the release
+builds for the machine and installs them for the current user, without
+root. On a desktop it installs the app too and registers it; on a
+headless machine it installs the command line only.
 
 ```sh
-tool/build_deb.sh                        # writes dist/zx_<version>_amd64.deb
-sudo apt install ./dist/zx_0.6.0_amd64.deb
+curl -fsSL https://x1watt.github.io/zx/install.sh | sh
+curl -fsSL https://x1watt.github.io/zx/install.sh | sh -s -- --cli
+curl -fsSL https://x1watt.github.io/zx/install.sh | sh -s -- --gui
+curl -fsSL https://x1watt.github.io/zx/install.sh | sh -s -- --uninstall --purge
+```
+
+| Switch | Effect |
+|---|---|
+| `--cli` | command line and `zx-mount` only |
+| `--gui` | the app too; fails when GTK 3 is missing |
+| `--no-integration` | do not register the app with the desktop |
+| `--version=X` | install release vX instead of the latest |
+| `--uninstall` | remove what the installer put in `~/.local` |
+| `--purge` | with `--uninstall`, also remove `~/.config/zx` |
+
+The installer handles x86_64 and aarch64 on glibc systems, checks the
+release `SHA256SUMS` before installing any file, refuses to run as root,
+and keeps settings and desktop associations on upgrades. It writes:
+
+| What | Where |
+|---|---|
+| Command line | `~/.local/bin/zx` |
+| Launcher of the app | `~/.local/bin/zx-gui` |
+| The app bundle | `~/.local/share/zx/app` (`zx-gui`) |
+| Installed version | `~/.local/share/zx/version` |
+| FUSE daemon of `zx mount` | `~/.local/lib/zx/zx-mount` |
+| Desktop integration | desktop entry, icons, MIME type, associations, menu |
+
+The normal system-wide install is the Debian package (Ubuntu, Debian and
+their derivatives, amd64):
+
+```sh
+tool/build_deb.sh                        # writes dist/zx_0.7.0_amd64.deb
+sudo apt install ./dist/zx_0.7.0_amd64.deb
 nautilus -q                              # once, so Nautilus loads the extension
 ```
 
@@ -139,7 +173,9 @@ extension shows nothing; no restart needed). `sudo apt remove zx`
 removes it all; the per user files (settings, `mimeapps.list` lines,
 Thunar action) stay until switched off in Settings before removing.
 
-Without root, a per user install:
+Without root, from a source tree (the app and its integration; the
+one-line installer above also adds the command line and `zx-mount` from
+the release files):
 
 ```sh
 tool/install_linux.sh            # build, install, associate, add the menu

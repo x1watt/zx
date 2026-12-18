@@ -1,7 +1,8 @@
-# Builds the zx command line tool for Linux, Windows and macOS, and the
-# Android app (zx.apk, on tags and manual runs). Every push and pull request
-# runs the tests and uploads the binaries as workflow artifacts; a pushed tag
-# v* also attaches them to a GitHub release.
+# Builds the zx command line tool for Linux, Windows and macOS, the Linux
+# app bundle and FUSE daemons, and the Android app (zx.apk, on tags and
+# manual runs). Every push and pull request runs the tests and uploads the
+# binaries as workflow artifacts; a pushed tag v* also attaches them, the
+# installer script and SHA256SUMS to a GitHub release.
 name: build
 
 on:
@@ -24,14 +25,15 @@ jobs:
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart test
+      - run: tool/test_install.sh
 
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: zx-linux-x64, args: --target-os linux --target-arch x64 }
-          - { os: ubuntu-latest, name: zx-linux-arm64, args: --target-os linux --target-arch arm64 }
+          - { os: ubuntu-22.04, name: zx-linux-x64, args: --target-os linux --target-arch x64 }
+          - { os: ubuntu-22.04, name: zx-linux-arm64, args: --target-os linux --target-arch arm64 }
           - { os: windows-latest, name: zx-windows-x64.exe, args: '' }
           - { os: windows-11-arm, name: zx-windows-arm64.exe, args: '' }
           - { os: macos-latest, name: zx-macos-arm64, args: '' }
@@ -67,10 +69,47 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.name }}
 
+  # The Linux app bundle (Flutter), used by the one-line installer.
+  linux-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: zx-linux-x64-gui }
+          - { os: ubuntu-24.04-arm, name: zx-linux-arm64-gui }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.5
+          cache: true
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - run: |
+          dart pub get
+          cd app
+          flutter pub get
+          flutter config --enable-linux-desktop
+          flutter build linux --release
+      - run: |
+          mkdir -p dist
+          bin="$(find app/build/linux -path '*/release/bundle/zx-gui' -print -quit)"
+          [ -n "$bin" ]
+          bundle="${bin%/zx-gui}"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C "$bundle" -czf "dist/${{ matrix.name }}.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}.tar.gz
+
   # The daemons of "zx mount": zx-mount (Linux x64, libfuse3) and
   # zx-mount.exe (cross compiled with MinGW against the WinFsp headers).
   mount:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libfuse3-dev pkg-config gcc-mingw-w64-x86-64
@@ -85,6 +124,20 @@ jobs:
         with:
           name: zx-mount
           path: dist/zx-mount-*
+
+  mount-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libfuse3-dev
+      - run: |
+          mkdir -p dist
+          make -C native/fuse
+          cp native/fuse/zx-mount dist/zx-mount-linux-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zx-mount-arm64
+          path: dist/zx-mount-linux-arm64
 
   # The Android app, signed with the release key from the repository secrets
   # (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
@@ -156,15 +209,24 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build, mount, android]
+    needs: [test, build, linux-desktop, mount, mount-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Installer and checksums
+        run: |
+          cp site/install.sh dist/install.sh
+          chmod 0755 dist/install.sh
+          cd dist
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' |
+            sort | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

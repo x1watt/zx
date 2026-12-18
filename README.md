@@ -125,16 +125,31 @@ zx comes as two programs: `zx`, the command line, and `zx-gui`, the app
 (a file explorer that walks into archives). On Android the app is
 `zx.apk`.
 
+On Linux, one line installs both for the current user (no root; on a
+headless machine it installs the command line only):
+
+```sh
+curl -fsSL https://x1watt.github.io/zx/install.sh | sh
+```
+
+Switches go after `sh -s --`: `--cli` for the command line only, `--gui`
+to require the app, `--no-integration` to skip the desktop entries,
+`--version=X` for a release, and `--uninstall` (with `--purge` to remove
+the settings too). The files stay under `~/.local`: `zx` and `zx-gui` in
+`~/.local/bin`, the app in `~/.local/share/zx/app`, and `zx-mount` in
+`~/.local/lib/zx`. The system-wide install is the `.deb` below.
+
 | You have | Do |
 |---|---|
+| Linux, one line | `curl -fsSL https://x1watt.github.io/zx/install.sh \| sh` (user install; see above) |
 | Linux, Windows or macOS, no Dart | Download the command line (`zx-linux-x64`, `zx-windows-x64.exe`, `zx-macos-arm64`...) from the releases, rename it `zx`, put it on the PATH |
 | The Dart SDK | `dart pub global activate --source path <repo>` |
-| The desktop app (Linux) | `tool/install_linux.sh`, or the `.deb` from `tool/build_deb.sh` (both `zx` and `zx-gui`) |
+| The desktop app (Linux) | The one-line install above, `tool/install_linux.sh`, or the `.deb` from `tool/build_deb.sh` (both `zx` and `zx-gui`) |
 | Android | `zx.apk` from the [latest release](https://github.com/x1watt/zx/releases/latest/download/zx.apk), or built with `tool/build_apk.sh` (`--split` for one APK per ABI) |
 | Only a browser | [zx online](https://x1watt.github.io/zx/online/): the app, read only, archives from your files or from an address |
 
-Binaries are built by `.github/workflows/release.yml` (six targets) or
-locally with `tool/build_binaries.sh`. Details: [docs/app.md](docs/app.md).
+Binaries and Linux bundles are built by `.github/workflows/release.yml`
+or locally with `tool/build_binaries.sh`. Details: [docs/app.md](docs/app.md).
 
 ---
 
