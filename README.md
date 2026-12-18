@@ -67,6 +67,26 @@ SELECT path FROM zx_files WHERE sha256 = x'9f86d081...';
 SELECT path, distance FROM similar('report-final.pdf', 20);
 ```
 
+Pictures are compared by how they look, not by their bytes. Every
+picture (JPEG, PNG, GIF, BMP) gets a **PDQ** perceptual hash, so a copy
+at another size, format, resolution or compression, a little darker or
+blurred, turned 90 degrees or mirrored, is found in one query. With
+`image:good`, zx also keeps feature points and finds a picture cropped,
+inside a frame, a screenshot or turned at any angle; `image:best` adds
+pictures with text on top or inside a collage.
+
+```sh
+zx index photos.zx -mindex=image          # 32 bytes a picture
+zx search photos.zx cat.jpg               # copies and the same picture
+zx search photos.zx cat.jpg -n=50 -json   # more hits, one JSON object a line
+```
+
+The Match column says why a picture was found: `image 12` (12 of its 256
+bits differ; up to 31 is the same picture), `image turned`, `image
+mirrored`, or `image points 40` for a crop, a frame or an edit. The index
+is optional, lives in the archive's database, follows renames and new
+versions, and needs no external decoder: zx reads the pictures itself.
+
 ### 5. And everything else an archiver should do
 
 - **7-Zip compatible**: the LZMA SDK ported function by function, same
@@ -222,6 +242,7 @@ zx search docs.zx dipole OR yagi          # either word
 zx search docs.zx radio NOT antenna       # leave a word out
 zx search photos.zx cat.jpg               # this file: copies, the same picture
 zx index photos.zx -mindex=image:good     # pictures also found cropped or framed
+zx index photos.zx -mindex=image:best -y  # also with text on top, in a collage
 
 # The README of an archive
 zx readme project.zx                      # the README.md at its top
@@ -388,6 +409,9 @@ SELECT count(*) FROM logs WHERE ts >= '2026-09-01' AND level = 'error';
   lossless import and export of arca sidecars, and BM25 full-text search.
 - **Find by content**: SHA-256 lookup in 2 us; the 20 most similar files
   among a million in under 15 ms (TLSH band index).
+- **Find by picture**: PDQ perceptual hashes find the same image at any
+  size, format or compression, turned or mirrored; `image:good` and
+  `image:best` add feature points for crops, frames, collages and edits.
 - **Tools**: `zx sql` (batch or interactive shell, sqlite3-compatible
   output and dot commands, `.asof`, `.import-sqlite`, `.export-sqlite`),
   and a pure Dart reader and writer of SQLite files.
@@ -431,6 +455,11 @@ await a.extract('/restore');
 await a.add([ZxSource('/home/me/docs')]);
 final old = await ZxArchive.open('backup.zx', date: '2026-09-01');
 final similar = a.findSimilar('docs/report.pdf'); // (item, distance) pairs
+
+// A picture's perceptual hash, to compare with a set of your own
+final luma = zxDecodeLuma(pictureBytes); // JPEG, PNG, GIF or BMP
+final hash = luma == null ? null : ZxPdq.hash(luma.data, luma.height, luma.width);
+final distance = hash?.distance(otherHash); // 0 to 256; up to 31 is the same
 
 // A database in an archive
 final db = await ZxDatabaseAsync.open('notes.zx');
