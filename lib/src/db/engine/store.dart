@@ -130,12 +130,15 @@ class ZxDbStoreOptions {
   /// one. A signature costs a few milliseconds.
   int sealEveryMicros;
 
-  /// The scrypt cost (log2 of N) of the key of a new encrypted archive;
-  /// an existing archive keeps the cost in its header. The default (15)
-  /// is meant for passwords people type, and costs about a second per
-  /// open on a phone. A password that is already a random key of 128
-  /// bits or more (an HKDF output, for example) gains nothing from the
-  /// stretching: 1 makes the open cost nothing.
+  /// The scrypt cost (log2 of N) of the key of a new encrypted archive.
+  /// An existing archive keeps the cost in its header until a vacuum: a
+  /// vacuum (and the handle's first look, `maybeCompact`) writes it with
+  /// this cost when this is lower, every block sealed again under the new
+  /// key. The default (15) is meant for passwords people type, and costs
+  /// about a second per open on a phone. A password that is already a
+  /// random key of 128 bits or more (an HKDF output, for example) gains
+  /// nothing from the stretching: 1 makes the open cost nothing. Never ask
+  /// for less than the file has for a password a person typed.
   int scryptLog2N;
 
   ZxDbStoreOptions(
@@ -340,6 +343,12 @@ class ZxDbStore implements ZxStore {
 
   ZxDbStore._(this.path, this.options, this.readOnly, this._password);
 
+  /// The scrypt cost (log2 of N) of the file's key as it is now, null when
+  /// it has none. A vacuum writes the file with [ZxDbStoreOptions.scryptLog2N]
+  /// when that is lower: an archive made with a costly key for a password
+  /// that is already a random key stops paying it on every open.
+  int? keyCost;
+
   /// Opens the store of the archive at [path]; with [create] a missing
   /// archive is made (empty, generation 1). With [password] the archive's
   /// data (and by default its Index) is encrypted: the pages too.
@@ -429,6 +438,8 @@ class ZxDbStore implements ZxStore {
             ZxDbError.unsupported);
       }
       warnings.addAll(r.warnings);
+      final kdf = r.header.kdf;
+      keyCost = kdf != null && kdf.kdfId == 1 ? kdf.log2N : null;
       ZxKeys? keys;
       try {
         keys = r.header.kdf == null ? null : r.keysFor(() => _password);
@@ -1288,7 +1299,7 @@ class ZxDbStore implements ZxStore {
             ..threads = options.threads
             ..memoryLimit = options.memoryLimit;
           zxCompact(r, keep, (h) => ZxStreamSink(f),
-              password: _password, options: o);
+              password: _password, options: o, scryptLog2N: options.scryptLog2N);
           f.flush();
         } catch (_) {
           f.close();

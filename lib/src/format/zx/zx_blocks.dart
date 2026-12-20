@@ -228,6 +228,26 @@ Uint8List zxDecodeBlock(ZxDecodeArg a) {
   return data;
 }
 
+/// The block [raw] (header and encrypted payload, as read from the file)
+/// sealed again under [to]: checked and opened with [from], a new nonce,
+/// the same header and the same length, so a page map or an index that
+/// names it by offset and size still does. For a change of the archive's
+/// key (a vacuum to a cheaper KDF); nothing is decompressed.
+Uint8List zxRekeyBlock(Uint8List raw, ZxKeys from, ZxKeys to) {
+  final h = ZxBlockHeader.tryParse(raw, 0, raw.length);
+  if (h == null || h.headerSize + h.packedSize != raw.length) {
+    throw const SevenZipException('zx: damaged block header');
+  }
+  final sealed = Uint8List.fromList(Uint8List.sublistView(raw, h.headerSize));
+  final plain = from.open(h.macBytes, sealed);
+  final again = to.seal(Uint8List.fromList(plain));
+  final head = Uint8List.sublistView(raw, 0, h.headerSize);
+  to.mac(ZxBlockHeader.macPart(head), again);
+  return Uint8List(raw.length)
+    ..setRange(0, h.headerSize, head)
+    ..setRange(h.headerSize, raw.length, again);
+}
+
 /// [zxDecodeBlock] as a [SyncJobFn].
 SyncJobResult zxDecodeBlockJob(Object? arg) =>
     SyncJobResult(zxDecodeBlock(arg as ZxDecodeArg));

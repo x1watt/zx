@@ -512,6 +512,15 @@ class _Open {
         compact();
         return true;
       }
+      // A key costlier than its opener asks for (made with the default
+      // for typed passwords, opened with a random key as its password):
+      // compacted now, which writes it with the cheaper key, so no open
+      // pays the stretching again (a quarter of a second on a desktop).
+      final cost = d.store.keyCost;
+      if (cost != null && cost > d.store.options.scryptLog2N) {
+        compact();
+        return true;
+      }
       setBaseline(size);
       return false;
     }

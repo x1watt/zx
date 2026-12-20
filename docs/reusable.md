@@ -75,3 +75,14 @@ writing a new feature.
 | `zxDbOpenFile`, `zxDbOpenMemory` | `lib/src/db/handle/zx_db.dart` (`package:zx/zxdb.dart`) | `ZxDb.open` with zxdb's desktop defaults: any application store, package:sqlite3-shaped (rows as maps, prepared statements that survive a compaction, transactions), one database per file per isolate, compaction by itself. |
 | `zxPackBytes`, `zxUnpackBytes`, `zxLooksPacked` | `lib/src/format/zx/zx_pack.dart` (`package:zx/zxdb.dart`, `package:zx/zx.dart`) | One small file encrypted and compressed as a one-entry .zx in memory, synchronous: key files, settings, blobs kept beside a database. Pass `scryptLog2N: 1` when the password is already a random key. |
 | `ZxDbStore.livePages` | `lib/src/db/engine/store.dart` | A database's live size for a byte budget (the file's length counts history until a vacuum). |
+
+## Sealing a block again under another key (`zxRekeyBlock`)
+
+`lib/src/format/zx/zx_blocks.dart`: a block as read from the file, opened
+with one key and sealed with another (new nonce, new MAC), the same header
+and the same length, so page maps and indexes that name it by offset and
+size stay valid. `zxCompact(scryptLog2N:)` uses it for every block it copies
+raw, and writes everything else with the new key; `ZxDbStore.keyCost` says a
+file's cost, and the handle's first look moves a file to its opener's lower
+cost. Reuse it for any key change (a new password) instead of decoding and
+re-encoding blocks.

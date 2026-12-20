@@ -1755,12 +1755,33 @@ ZxWriteResult zxCompact(
     {String? password,
     bool multi = false,
     ZxWriteOptions? options,
-    bool repack = true}) {
+    bool repack = true,
+    int? scryptLog2N}) {
   final o = options ?? ZxWriteOptions();
   final gens = r.generations;
   if (keep < 1) keep = 1;
   final kept = gens.length <= keep ? gens : gens.sublist(gens.length - keep);
   final keys = r.header.kdf != null ? r.keysFor(() => password) : null;
+  // [scryptLog2N] below the archive's: the new file gets a new key of that
+  // cost (a new salt), every block copied is sealed again under it and
+  // every block written is sealed with it. The key of an archive whose
+  // password is already a random key then costs nothing to open.
+  var kdf = r.header.kdf;
+  var wkeys = keys;
+  final old = r.header.kdf;
+  if (keys != null &&
+      password != null &&
+      old != null &&
+      old.kdfId == 1 &&
+      scryptLog2N != null &&
+      scryptLog2N < old.log2N) {
+    final (k, w) = zxNewKdf(password, log2N: scryptLog2N, r: old.r, p: old.p);
+    kdf = k;
+    wkeys = w;
+  }
+  Uint8List copied(Uint8List raw) => identical(wkeys, keys) || wkeys == null
+      ? raw
+      : zxRekeyBlock(raw, keys!, wkeys);
   final indexes = [for (final g in kept) r.indexOf(g)];
   final last = r.lastIndex;
 
@@ -1826,7 +1847,7 @@ ZxWriteResult zxCompact(
     ..archiveId = r.header.archiveId
     ..writerName = 'zx $zxVersionString (Dart)'
     ..creationTime = r.header.creationTime
-    ..kdf = r.header.kdf
+    ..kdf = kdf
     ..comment = r.header.comment
     ..metaChain = r.header.metaChain;
   h.otherRecords.addAll(r.header.otherRecords);
@@ -1854,7 +1875,7 @@ ZxWriteResult zxCompact(
   // the blocks used whole, copied
   final newOf = <int, int>{};
   for (final b in whole) {
-    final raw = r.rawBlock(last, b);
+    final raw = copied(r.rawBlock(last, b));
     if (multi && raw.length > sink.room!) sink.nextVolume();
     final ref = last.blocks[b];
     newOf[b] = blocks.length;
@@ -1900,7 +1921,7 @@ ZxWriteResult zxCompact(
           enc.payload.length, enc.checkType, enc.check);
       final total = hdr.length + enc.payload.length;
       if (multi && total > sink.room!) sink.nextVolume();
-      if (keys != null) keys.mac(ZxBlockHeader.macPart(hdr), enc.payload);
+      if (wkeys != null) wkeys.mac(ZxBlockHeader.macPart(hdr), enc.payload);
       final nb = blocks.length;
       blocks.add(ZxBlockRef(sink.volume, sink.position, hdr.length,
           enc.payload.length, enc.unpackedSize, chainId));
@@ -1978,8 +1999,8 @@ ZxWriteResult zxCompact(
             final rp = ready.removeAt(0);
             final t = pool.submit(
                 zxEncodeBlockJob,
-                ZxEncodeArg(rp.data, coders, o.checkType, keys?.aesKey,
-                    keys?.macKey));
+                ZxEncodeArg(rp.data, coders, o.checkType, wkeys?.aesKey,
+                    wkeys?.macKey));
             jobs.add((t, -1, rp));
             continue;
           }
@@ -2089,7 +2110,7 @@ ZxWriteResult zxCompact(
           final size = zxRunBlockSize(count, enc);
           if (multi && size > sink.room!) sink.nextVolume();
           out.add(ZxChunkRunRef(sink.volume, sink.position, size, count));
-          return ZxRunWriter(sink.write, count, keys);
+          return ZxRunWriter(sink.write, count, wkeys);
         }, map: remapChunk, maxRecords: cap);
       }
     }
@@ -2105,7 +2126,8 @@ ZxWriteResult zxCompact(
           'zx: an archive with a database can not become a volume set',
           SevenZipError.unsupported);
     }
-    final moved = _compactDatabase(r, keys, chains, dbRoots, sink, dbChains);
+    final moved =
+        _compactDatabase(r, keys, chains, dbRoots, sink, dbChains, wkeys, copied);
     for (var i = 0; i < dbRoots.length; i++) {
       dbRoots[i] = moved[i];
     }
@@ -2180,7 +2202,7 @@ ZxWriteResult zxCompact(
       final part =
           Uint8List.fromList(Uint8List.sublistView(content, off, off + n));
       off += n;
-      final useKeys = h.encryptedMetadata ? keys : null;
+      final useKeys = h.encryptedMetadata ? wkeys : null;
       final enc = zxEncodeBlock(ZxEncodeArg(
           part,
           h.metaChain == null
@@ -2220,7 +2242,7 @@ ZxWriteResult zxCompact(
 // chains of the page blocks go into [usedChains]. Returns the new roots.
 List<ZxDbRoot?> _compactDatabase(ZxArchiveReader r, ZxKeys? keys,
     Map<int, ZxChain> chains, List<ZxDbRoot?> roots, ZxSink sink,
-    Set<int> usedChains) {
+    Set<int> usedChains, ZxKeys? wkeys, Uint8List Function(Uint8List) copied) {
   final blockCache = <int, Uint8List>{};
   Uint8List decode(ZxDbLoc loc) {
     final hit = blockCache[loc.blockOffset];
@@ -2270,7 +2292,7 @@ List<ZxDbRoot?> _compactDatabase(ZxArchiveReader r, ZxKeys? keys,
     }
     if (h.chainId != 0) usedChains.add(h.chainId);
     newOf[off] = sink.position;
-    sink.write(raw);
+    sink.write(copied(raw));
   }
   // the map pages, remapped, in blocks of up to 256 KiB
   const lz4 = [ZxCoderSpec(ZxCodecId.lz4, ZxCoderConfig(level: 5))];
@@ -2295,7 +2317,7 @@ List<ZxDbRoot?> _compactDatabase(ZxArchiveReader r, ZxKeys? keys,
       }
     }
     final enc = zxEncodeBlock(ZxEncodeArg(
-        data, lz4, ZxCheck.xxh64, keys?.aesKey, keys?.macKey));
+        data, lz4, ZxCheck.xxh64, wkeys?.aesKey, wkeys?.macKey));
     var chainId = 0;
     if (enc.coders.isNotEmpty) {
       for (final c in chains.values) {
@@ -2312,7 +2334,7 @@ List<ZxDbRoot?> _compactDatabase(ZxArchiveReader r, ZxKeys? keys,
     }
     final hdr = ZxBlockHeader.encode(ZxBlockType.dbPages, chainId,
         enc.unpackedSize, enc.payload.length, enc.checkType, enc.check);
-    if (keys != null) keys.mac(ZxBlockHeader.macPart(hdr), enc.payload);
+    if (wkeys != null) wkeys.mac(ZxBlockHeader.macPart(hdr), enc.payload);
     final at = sink.position;
     final size = hdr.length + enc.payload.length;
     sink.write(hdr);

@@ -211,7 +211,12 @@ db.dispose();
   the secret needs no stretching, so opening costs no KDF time. Derived
   keys are cached per process (`ZxKeys.clearCache`), so reopening and
   following other writers cost no KDF either. A wrong or missing password
-  is `ZxDbError.wrongPassword`.
+  is `ZxDbError.wrongPassword`. A file made with a costlier key (by
+  `ZxArchive.create`, whose default is for typed passwords) and opened with
+  a lower `scryptLog2N` moves to the lower cost at the handle's first look
+  (`maybeCompact`, or the automatic one): the compaction seals every block
+  again under the new key, so later opens pay no stretching.
+  `database.store.keyCost` says the file's cost now.
 - `kv(name)`: a KV store (created on first use) with TTLs; its writes
   commit on their own, so inside a transaction write through SQL on its
   table `name (key, value)`. `series(name)`: a time series.
