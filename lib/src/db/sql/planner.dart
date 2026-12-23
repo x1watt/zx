@@ -16,6 +16,7 @@ import 'datetime.dart';
 import 'eval.dart';
 import 'functions.dart';
 import 'json.dart';
+import 'scan_watch.dart';
 import 'value.dart';
 import 'vtab.dart';
 
@@ -419,6 +420,8 @@ class RowidRangeCursor extends LevelCursor {
     _c?.close();
     _c = null;
     _empty = false;
+    _n = 0;
+    _told = false;
     Uint8List? from, to;
     if (lo != null) {
       final v = applyCompareAffinity(lo!.eval(f), Affinity.integer);
@@ -489,10 +492,22 @@ class RowidRangeCursor extends LevelCursor {
     _c = rd.tree.scan(from: from, to: to, reverse: reverse);
   }
 
+  /// Rows handed on since [open], for [ZxScanWatch].
+  int _n = 0;
+  bool _told = false;
+
   @override
   bool next(Frame f) {
     if (_empty || _c == null) return false;
-    if (!_c!.moveNext()) return false;
+    if (!_c!.moveNext()) {
+      // The whole table, to its end, and no bound on the rowid.
+      if (lo == null && hi == null && !_told) {
+        _told = true;
+        ZxScanWatch.note(rd.td.name, _n);
+      }
+      return false;
+    }
+    _n++;
     f.rows[slot] = LazyRow(rd, decodeRowid(_c!.key), _c!.value);
     return true;
   }
@@ -599,6 +614,10 @@ class IndexCursor extends LevelCursor {
 
   Object? _k(int col, Object? v, Affinity a) =>
       collKey(applyCompareAffinity(v, a), ix.columns[col].collation);
+
+  /// The range being read has no bound; rows read in it ([ZxScanWatch]).
+  bool _whole = false;
+  int _n = 0;
 
   @override
   void open(Frame f) {
@@ -715,12 +734,17 @@ class IndexCursor extends LevelCursor {
           continue;
         }
         _c = itree.scan(from: from, to: to, reverse: reverse);
+        _whole = from == null && to == null;
+        _n = 0;
       }
       if (!_c!.moveNext()) {
+        // Every entry of the index: the whole table by another road.
+        if (_whole) ZxScanWatch.note(rd.td.name, _n);
         _c!.close();
         _c = null;
         continue;
       }
+      _n++;
       final key = _c!.key;
       final vals = decodeKey(key,
           count: ix.columns.length + 1, desc: [...descs, false]);

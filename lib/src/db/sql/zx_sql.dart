@@ -15,6 +15,7 @@
 // ROLLBACK and is one archive generation. A failing statement inside an
 // explicit transaction leaves no partial changes (statement undo log).
 
+import 'scan_watch.dart';
 import 'dart:typed_data';
 
 import '../keycodec.dart';
@@ -123,10 +124,15 @@ class ZxSqlStatement {
   /// Names of the parameters by index (null for anonymous ones).
   List<String?> get parameterNames => _script.paramNames;
 
-  ZxSqlResult execute([Object? params]) =>
-      _sql._executeScript(_script, params);
+  ZxSqlResult execute([Object? params]) {
+    if (ZxScanWatch.onFullScan != null) ZxScanWatch.sql = sql;
+    return _sql._executeScript(_script, params);
+  }
 
-  ZxSqlCursor query([Object? params]) => _sql._query(_script, params);
+  ZxSqlCursor query([Object? params]) {
+    if (ZxScanWatch.onFullScan != null) ZxScanWatch.sql = sql;
+    return _sql._query(_script, params);
+  }
 
   List<List<Object?>> select([Object? params]) => query(params).toList();
 }
@@ -193,15 +199,20 @@ class ZxSql {
   int get totalChanges => _totalChanges;
 
   /// Runs one or more statements; returns the result of the last one.
-  ZxSqlResult execute(String sql, [Object? params]) =>
-      _executeScript(_parse(sql), params);
+  ZxSqlResult execute(String sql, [Object? params]) {
+    if (ZxScanWatch.onFullScan != null) ZxScanWatch.sql = sql;
+    return _executeScript(_parse(sql), params);
+  }
 
   /// Prepares a statement (or a script).
   ZxSqlStatement prepare(String sql) => ZxSqlStatement._(this, _parse(sql), sql);
 
   /// Runs a query and returns a streaming cursor. Close it (or read it to
   /// the end) to release its snapshot.
-  ZxSqlCursor query(String sql, [Object? params]) => _query(_parse(sql), params);
+  ZxSqlCursor query(String sql, [Object? params]) {
+    if (ZxScanWatch.onFullScan != null) ZxScanWatch.sql = sql;
+    return _query(_parse(sql), params);
+  }
 
   /// Rows of a query.
   List<List<Object?>> select(String sql, [Object? params]) =>

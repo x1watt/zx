@@ -50,6 +50,7 @@ export 'src/db/sql/zx_sql.dart'
         zxFormatDatetimeNs,
         zxIsDatetimeType;
 export 'src/db/sql/sql_result.dart';
+export 'src/db/sql/scan_watch.dart' show ZxScanWatch;
 export 'src/format/zx/zx_crypto.dart' show ZxKeys, zxKdfRuns;
 export 'src/format/zx/zx_pack.dart'
     show zxPackBytes, zxUnpackBytes, zxLooksPacked;
