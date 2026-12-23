@@ -31,6 +31,7 @@
 // Two handles of this shape were written at once (ZxDb here, ZxSqlDb in the
 // XPRS work); this is both, and ZxSqlDb is a name for it.
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -410,6 +411,7 @@ class _Open {
       required this.autoCompact,
       required this.systemTables}) {
     sql = _session();
+    if (autoCompact) this.db!.onCommit = _committed;
   }
 
   _Open.memory()
@@ -488,13 +490,45 @@ class _Open {
     kv.putString('baseline', '$bytes');
   }
 
-  /// After a statement outside a transaction: every 32, compact when the
-  /// file has doubled since the last compaction and grown by 4 MiB.
+  /// Commits between two looks at the size of the file.
+  static const int checkEvery = 32;
+
+  Timer? _look;
+  bool _looking = false;
+
+  /// Every commit made through this file, whoever made it: a statement, a KV
+  /// store, a time series. A file written only through a KV store was never
+  /// looked at, and grew for as long as it was used (an outbox of less than a
+  /// megabyte took 1.6 GB after 85,000 commits).
+  ///
+  /// This runs inside the commit, where the file cannot be rewritten: the look
+  /// follows with the statement that made it ([afterCommit]), or in a turn of
+  /// its own.
+  void _committed(int generation) {
+    if (_looking) return; // our own bookkeeping
+    if (++_sinceCheck < checkEvery) return;
+    _look ??= Timer(Duration.zero, () {
+      _look = null;
+      try {
+        afterCommit();
+      } on ZxDbException {
+        // another writer holds the file: looked at again after the next ones
+      }
+    });
+  }
+
+  /// Outside a transaction: when enough was committed, compact if the file has
+  /// doubled since the last compaction and grown by 4 MiB.
   void afterCommit() {
-    if (!autoCompact) return;
-    if (++_sinceCheck < 32) return;
+    if (!autoCompact || _sinceCheck < checkEvery) return;
+    if (db == null || sql.inTransaction) return;
     _sinceCheck = 0;
-    maybeCompact(2, 4 << 20, false);
+    _looking = true;
+    try {
+      maybeCompact(2, 4 << 20, false);
+    } finally {
+      _looking = false;
+    }
   }
 
   bool maybeCompact(double factor, int minGrowth, bool force) {
@@ -544,6 +578,8 @@ class _Open {
   }
 
   void close() {
+    _look?.cancel();
+    _look = null;
     sql.close();
     _view?.close();
     db?.close();
