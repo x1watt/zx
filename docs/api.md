@@ -194,8 +194,9 @@ db.dispose();
   the first's (the file closes with its last handle).
 - Every write outside a transaction is a commit of its own (about a
   millisecond and some bytes of file each): batch writes in transactions.
-- The file only grows. The handle compacts it by itself every 32
-  statements once it is past twice its size after the last compaction and
+- The file only grows. The handle looks at its size with the first commit
+  after opening it and every 32 commits after that, and compacts it once it
+  is past twice its size after the last compaction and
   4 MiB over (`autoCompact`, on by default; the size after a compaction is
   kept in the file, so the rule holds across restarts). A compaction holds
   the writer lock while it rewrites the file: a program that must not pause

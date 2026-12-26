@@ -5,6 +5,7 @@
 // subqueries.
 
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../keycodec.dart';
@@ -2926,10 +2927,14 @@ class Planner {
     final sortPenalty = order == null || order.isEmpty
         ? 0.0
         : (nrows + 1) * 3.0;
+    // Rows found by a unique key are few and known: sorting them is cheap.
+    final bestSort = best != null && best.known > 0 && order != null && order.isNotEmpty
+        ? math.min(sortPenalty, (best.known + 1) * 3.0)
+        : sortPenalty;
     final scanTotal = scanCost + (rowidOrder || order == null ? 0 : sortPenalty);
     if (best != null &&
         (src.indexedBy != null ||
-            best.cost + (best.ordered || order == null ? 0 : sortPenalty) < scanTotal)) {
+            best.cost + (best.ordered || order == null ? 0 : bestSort) < scanTotal)) {
       return _useIndex(l, best, td, rd, snap, name, bestFullCost);
     }
     // Automatic hash index for inner loops.
@@ -3102,10 +3107,14 @@ class Planner {
           ? rows / 10 * ((t.list?.length ?? 10))
           : rows / 10;
     }
+    // Every column of a unique index bound: one row, or one for each value
+    // of an IN list. (The guess above calls five values half the table, and
+    // a list of ids then read every row instead of five.)
+    final list = eq.where((t) => t.op == 'IN').firstOrNull?.list;
     final fullUnique = ix.unique &&
         eq.length == ix.columns.length &&
-        eq.every((t) => t.op == '=' || t.op == 'IS');
-    if (fullUnique) rows = 1;
+        eq.every((t) => t.op != 'INSUB' && (t.op != 'IN' || t.list != null));
+    if (fullUnique) rows = list == null ? 1 : list.length.toDouble();
     if (lo != null && hi != null) {
       rows /= 64;
     } else if (lo != null || hi != null) {
@@ -3113,7 +3122,8 @@ class Planner {
     }
     if (rows < 1) rows = 1;
     final cost = rows * (covering ? 1.0 : 2.0) + eq.length * 0.1;
-    return _IxChoice(ix, eq, lo, hi, inUsed, covering, 0, cost, ordered, reverse);
+    return _IxChoice(ix, eq, lo, hi, inUsed, covering, fullUnique ? rows : 0,
+        cost, ordered, reverse);
   }
 
   bool _mayBeNull(TableDef td, int col) =>
@@ -3374,12 +3384,14 @@ class _IxChoice {
   final _Term? lo, hi;
   final bool inUsed;
   final bool covering;
-  final int unused;
+
+  /// Rows at most, when a unique key names them all; 0: only a guess.
+  final double known;
   final double cost;
   final bool ordered;
   final bool reverse;
   _IxChoice(this.ix, this.eq, this.lo, this.hi, this.inUsed, this.covering,
-      this.unused, this.cost, this.ordered, this.reverse);
+      this.known, this.cost, this.ordered, this.reverse);
 }
 
 /// Reference to an output column (VALUES ORDER BY).

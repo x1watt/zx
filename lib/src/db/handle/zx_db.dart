@@ -412,6 +412,10 @@ class _Open {
       required this.systemTables}) {
     sql = _session();
     if (autoCompact) this.db!.onCommit = _committed;
+    // A file that was there already is looked at with its first commit of
+    // this run: a store written a few times per run never reached
+    // [checkEvery], and grew for ever (468 MB for 147 KB, 44,169 commits).
+    if (this.db!.generations.isNotEmpty) _sinceCheck = checkEvery - 1;
   }
 
   _Open.memory()

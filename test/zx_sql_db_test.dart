@@ -1,5 +1,6 @@
 // ZxDb under its name ZxSqlDb (lib/src/db/handle/zx_db.dart), as the XPRS stores use it.
 import 'dart:io';
+import 'dart:math';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
@@ -143,6 +144,34 @@ void main() {
     expect(after.fileBytes - after.baselineBytes, lessThan(4096));
     expect(db.maybeCompact(minGrowth: 1), isFalse);
     expect(db.select('SELECT COUNT(*) c FROM t').single['c'], 200);
+    db.dispose();
+  });
+
+  test('a file written a few times in each run is compacted too', () async {
+    // Ten runs of fewer than 32 commits: no run reached the regular look,
+    // and the file grew for ever (XPRS file permissions: 468 MB for 147 KB).
+    Future<void> run(int n) async {
+      final db = ZxSqlDb.open(path('fewer'));
+      final kv = db.kv('k');
+      for (var i = 0; i < 20; i++) {
+        final rnd = Random(n * 100 + i);
+        kv.putString('v$i',
+            String.fromCharCodes(List.generate(60000, (_) => 33 + rnd.nextInt(90))));
+        await Future<void>.delayed(Duration.zero); // the look has a turn of its own
+      }
+      db.dispose();
+    }
+
+    var peak = 0;
+    for (var n = 0; n < 10; n++) {
+      await run(n);
+      peak = max(peak, File(path('fewer')).lengthSync());
+    }
+    // 1.2 MB live; past twice the baseline and 4 MB over it is compacted at
+    // the start of the next run, never the 12 MB written.
+    expect(peak, lessThan(9 << 20));
+    final db = ZxSqlDb.open(path('fewer'));
+    expect(db.kv('k').getString('v19'), hasLength(60000));
     db.dispose();
   });
 
