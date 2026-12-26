@@ -527,6 +527,8 @@ class _Open {
     if (!autoCompact || _sinceCheck < checkEvery) return;
     if (db == null || sql.inTransaction) return;
     _sinceCheck = 0;
+    _look?.cancel(); // this is the look it was set for
+    _look = null;
     _looking = true;
     try {
       maybeCompact(2, 4 << 20, false);
